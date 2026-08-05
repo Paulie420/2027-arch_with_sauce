@@ -40,7 +40,14 @@ TH_TTY=0
 exec > >(tee >(sed -u 's/\x1b\[[0-9;]*[mK]//g' >> "$LOG")) 2>&1
 
 # Prompts read from the real terminal so `curl ... | bash` still works.
-if [[ -r /dev/tty ]]; then exec 3</dev/tty; else exec 3<&0; fi
+# Tried in a subshell first: /dev/tty can pass -r and still fail to open when
+# there is no controlling terminal, and a failed exec under `set -e` would
+# kill the script before it could explain itself.
+if [[ -r /dev/tty ]] && (exec 3</dev/tty) 2>/dev/null; then
+  exec 3</dev/tty
+else
+  exec 3<&0
+fi
 
 TH_COLOR=$TH_TTY
 [[ -n ${NO_COLOR:-} ]] && TH_COLOR=0

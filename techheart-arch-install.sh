@@ -97,7 +97,15 @@ exec > >(tee >(sed -u 's/\x1b\[[0-9;]*[mK]//g' >> "$LOG")) 2>&1
 # Read every prompt from the real terminal on FD 3, not stdin. This is what
 # makes `curl ... | bash` work: when piped, stdin is the script itself, so
 # unguarded `read` calls would consume source code instead of keystrokes.
-if [[ -r /dev/tty ]]; then exec 3</dev/tty; else exec 3<&0; fi
+#
+# The open is tried in a subshell first: /dev/tty can pass a -r test and still
+# fail to open when there is no controlling terminal, and a failed `exec`
+# redirection under `set -e` kills the script before it can say why.
+if [[ -r /dev/tty ]] && (exec 3</dev/tty) 2>/dev/null; then
+  exec 3</dev/tty
+else
+  exec 3<&0
+fi
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  TechHeart terminal theme — pure bash, zero dependencies.
@@ -1529,7 +1537,11 @@ do_wifi() {
     fi
 
     uuid=$(cat /proc/sys/kernel/random/uuid)
-    local dest="/mnt/etc/NetworkManager/system-connections/${ssid}.nmconnection"
+    # The SSID goes into the file verbatim, but not into the file NAME: a
+    # slash in an SSID is legal and would send this write somewhere else
+    # entirely. NetworkManager does not care what the file is called.
+    local safe=${ssid//[^A-Za-z0-9._-]/_}
+    local dest="/mnt/etc/NetworkManager/system-connections/${safe:-wifi}.nmconnection"
 
     if [[ $ext == open ]]; then
       cat > "$dest" <<NMOPEN
