@@ -71,21 +71,23 @@ iwctl
 From the Arch ISO, as root:
 
 ```bash
-bash <(curl -sL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh)
+curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash
 ```
 
-Or, if the short link is up:
+Or, once the short link redirects there:
 
 ```bash
-bash <(curl -sL https://techheart.life/arch)
+curl -fsSL https://techheart.life/arch | bash
 ```
 
-> **Why `bash <(curl …)` and not `curl … | bash`?**
-> A piped script has the *script itself* on standard input, so every interactive prompt would eat source code instead of your keystrokes. Process substitution keeps stdin free. The scripts here also open the real terminal on a separate file descriptor, so a plain pipe *would* work — but `bash <(…)` is the honest way to write it and it works everywhere.
+> **Why a pipe is safe here, when usually it is not.**
+> The standard objection to `curl … | bash` is that the script cannot ask you anything: its own source code is on standard input, so the first prompt swallows the rest of the file and the install dies somewhere unrecognisable.
 >
-> If you would rather read before you run — and you should — download it first:
+> Both scripts sidestep that by opening `/dev/tty` on file descriptor 3 and reading every prompt from there. Standard input is never touched. If there is no terminal to open at all, they print an explanation and exit instead of guessing.
+>
+> That is the mechanical problem solved. The trust problem is not: you are still running unread code, as root, on a machine about to have two disks erased. Reading it first is the better habit.
 > ```bash
-> curl -O https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh
+> curl -fsSLO https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh
 > less techheart-arch-install.sh
 > bash techheart-arch-install.sh
 > ```
@@ -95,8 +97,10 @@ bash <(curl -sL https://techheart.life/arch)
 Answering twenty questions is fine the first time and tedious the fifth.
 
 ```bash
-bash <(curl -sL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh) -y
+curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash -s -- -y
 ```
+
+> **Flags go after `bash -s --`, not after the URL.** Piping means bash is reading the script from standard input; `-s --` tells it that the words after it are arguments for the *script*, not for bash itself. `… | bash -y` would be bash's own `-y` flag, and bash does not have one.
 
 `-y` (or `--defaults`) takes the default answer to **every question that has one**: timezone from your IP, `en_US.UTF-8`, all the power-user bundles, KDE + Hyprland, Firefox, hibernation on, GPU driver from what `lspci` reports.
 
@@ -112,7 +116,7 @@ It deliberately does **not** answer four things:
 You can supply all four on the command line for a genuinely unattended run:
 
 ```bash
-bash techheart-arch-install.sh -y \
+curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash -s -- -y \
   --disk=/dev/nvme0n1 --key=/dev/sda \
   --hostname=techheart --username=paul \
   --password='...' --force

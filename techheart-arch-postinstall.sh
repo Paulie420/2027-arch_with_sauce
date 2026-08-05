@@ -23,11 +23,38 @@ REPO_URL="https://github.com/Paulie420/2027-arch_with_sauce"
 LOG="$HOME/techheart-postinstall.log"
 
 TH_YES=0; TH_NO_HYPR=0
+
+# Help text lives here rather than in a sed over "$0": piped into bash, "$0"
+# is "bash", and there is no file to read the flag list back out of.
+usage() {
+  cat <<'USAGE'
+  TechHeart Arch post-install
+
+  Run as your normal user, after first boot, once you are online:
+
+      techheart-postinstall
+
+  Or straight from GitHub:
+
+      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-postinstall.sh | bash
+
+  To pass flags through a pipe, bash needs -s -- first:
+
+      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-postinstall.sh | bash -s -- -y
+
+  Flags:
+      -y, --defaults    say yes to every question and take every default
+      --no-hyprland     skip the Hyprland step (useful with -y)
+
+  https://github.com/Paulie420/2027-arch_with_sauce
+USAGE
+}
+
 for _a in "$@"; do
   case $_a in
     -y|--yes|--defaults) TH_YES=1 ;;
     --no-hyprland)       TH_NO_HYPR=1 ;;
-    -h|--help) sed -n '/^#  Flags:/,/^#  techheart.life/p' "$0" | sed 's/^#//'; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option: %s   (try --help)\n' "$_a" >&2; exit 2 ;;
   esac
 done
@@ -45,8 +72,14 @@ exec > >(tee >(sed -u 's/\x1b\[[0-9;]*[mK]//g' >> "$LOG")) 2>&1
 # kill the script before it could explain itself.
 if [[ -r /dev/tty ]] && (exec 3</dev/tty) 2>/dev/null; then
   exec 3</dev/tty
-else
+elif [[ -t 0 ]]; then
   exec 3<&0
+else
+  # Piped with no controlling terminal: the first prompt would eat the rest
+  # of this script. Stop here, where the message still makes sense.
+  echo "This script needs a terminal to ask questions on, and there is none." >&2
+  echo "Run it from a real terminal:  techheart-postinstall" >&2
+  exit 1
 fi
 
 TH_COLOR=$TH_TTY

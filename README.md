@@ -32,7 +32,7 @@ On top of that: Btrfs with bootable snapshots in the GRUB menu, one-command roll
 **1. Install** — from the official Arch ISO, booted UEFI, as root:
 
 ```bash
-bash <(curl -sL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh)
+curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash
 ```
 
 **2. Post-install** — after first boot, log in as your user and run:
@@ -47,13 +47,17 @@ Both steps are required. The installer builds the system; the post-install adds 
 
 ```bash
 # take the default answer to every question
-bash <(curl -sL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh) -y
+curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash -s -- -y
 ```
+
+> Flags go **after `bash -s --`**, not after the URL. Piping means bash reads the
+> script from stdin, and `-s --` is what tells it the rest of the words are
+> arguments for the script rather than for bash.
 
 `-y` still asks for the two disks, your username, your passwords, and the typed `ERASE` — there is no safe default for "which device do I wipe". Supply those on the command line too and it runs unattended:
 
 ```bash
-bash techheart-arch-install.sh -y \
+curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash -s -- -y \
   --disk=/dev/nvme0n1 --key=/dev/sda \
   --hostname=techheart --username=paul --password='...' --force
 ```
@@ -65,10 +69,21 @@ Full flag list: `--help`.
 Sensible. It wipes two devices.
 
 ```bash
-curl -O https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh
+curl -fsSLO https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh
 less techheart-arch-install.sh
 bash techheart-arch-install.sh
 ```
+
+> **Is `curl … | bash` safe here?** The usual objection is that a piped script
+> cannot ask you anything — its own source code is sitting on stdin, so the
+> first `read` swallows the rest of the file. Both scripts open `/dev/tty` on
+> file descriptor 3 and take every prompt from there, so stdin is never read
+> and the pipe is genuinely safe. If there is no terminal at all, they say so
+> and stop rather than misbehaving.
+>
+> That handles the mechanics. It does not change the fact that you are running
+> code you have not read, from a URL, as root, on a machine that is about to
+> have two disks erased. Reading it first is the better habit.
 
 ---
 

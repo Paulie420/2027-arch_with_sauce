@@ -19,9 +19,14 @@
 #  Linux and appears verbatim as the example in systemd's own manual.
 #
 #  Run from the official Arch ISO, as root, in UEFI mode:
-#      bash <(curl -sL https://techheart.life/arch)
-#  or straight from GitHub:
-#      bash <(curl -sL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh)
+#
+#      curl -fsSL https://techheart.life/arch | bash
+#
+#  Prompts are read from /dev/tty on FD 3, never from stdin, which is what
+#  makes the pipe safe: stdin is this script's own source. To pass flags
+#  through the pipe, bash needs -s -- first:
+#
+#      curl -fsSL https://techheart.life/arch | bash -s -- -y
 #
 #  Flags:
 #      -y, --defaults       take the default answer to every question that has
@@ -65,6 +70,46 @@ LOG="/tmp/techheart-install.log"
 # unattended run must not silently turn into an interactive prompt at 3am.
 TH_YES=0; TH_FORCE=0; TH_PDF=1; TH_ALLOW_ARCH=0
 PRE_DISK=""; PRE_KEY=""; PRE_HOST=""; PRE_USER=""; PRE_PASS=""; PRE_ROOTPASS=""
+
+# Help text lives here, not in a sed over "$0". Piped into bash, "$0" is
+# "bash" — reading the flag list back out of the file only works when there
+# IS a file, which is exactly the case `curl | bash` does not have.
+usage() {
+  cat <<'USAGE'
+  TechHeart Arch installer
+
+  Run from the official Arch ISO, as root, in UEFI mode:
+
+      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash
+
+  Once techheart.life/arch redirects there, the short form works too:
+
+      curl -fsSL https://techheart.life/arch | bash
+
+  To pass flags through a pipe, bash needs -s -- first:
+
+      curl -fsSL https://techheart.life/arch | bash -s -- -y
+
+  Flags:
+      -y, --defaults       take the default answer to every question that has
+                           one. You still choose the two disks, the username
+                           and the passwords, and you still type ERASE.
+      --disk=/dev/X        preselect the internal disk
+      --key=/dev/Y         preselect the key stick
+      --hostname=NAME      preselect the hostname
+      --username=NAME      preselect the username
+      --password=PASS      set BOTH passwords (root and user)
+      --root-password=PASS set the root password separately
+      --force              skip the typed ERASE confirmation
+      --no-pdf             do not fetch the PDF guide onto the desktop
+      --allow-unsupported-arch   proceed on aarch64 (untested)
+
+      -y with all of the above is a fully unattended install.
+
+  https://github.com/Paulie420/2027-arch_with_sauce
+USAGE
+}
+
 for _a in "$@"; do
   case $_a in
     -y|--defaults|--yes)        TH_YES=1 ;;
@@ -77,9 +122,7 @@ for _a in "$@"; do
     --username=*)               PRE_USER=${_a#*=} ;;
     --password=*)               PRE_PASS=${_a#*=} ;;
     --root-password=*)          PRE_ROOTPASS=${_a#*=} ;;
-    -h|--help)
-      sed -n '/^#  Flags:/,/^#  techheart.life/p' "$0" | sed 's/^#//'
-      exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option: %s   (try --help)\n' "$_a" >&2; exit 2 ;;
   esac
 done
@@ -103,8 +146,17 @@ exec > >(tee >(sed -u 's/\x1b\[[0-9;]*[mK]//g' >> "$LOG")) 2>&1
 # redirection under `set -e` kills the script before it can say why.
 if [[ -r /dev/tty ]] && (exec 3</dev/tty) 2>/dev/null; then
   exec 3</dev/tty
-else
+elif [[ -t 0 ]]; then
+  # No /dev/tty, but stdin is a real terminal — safe to prompt on it.
   exec 3<&0
+else
+  # Piped AND no controlling terminal. Falling back to stdin here would make
+  # the first prompt swallow the rest of this script, and the install would
+  # fail somewhere unrecognisable. Stop while the message still makes sense.
+  echo "This installer needs a terminal to ask questions on, and there is none." >&2
+  echo "Run it from a real console:" >&2
+  echo "    curl -fsSL https://techheart.life/arch -o th.sh && bash th.sh" >&2
+  exit 1
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════
