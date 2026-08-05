@@ -1,0 +1,881 @@
+#!/usr/bin/env bash
+#
+#  TechHeart — Arch with extra sauce : POST-INSTALL
+#
+#  Run this from your new desktop, as your normal user, after first boot.
+#  Sets up: snapper + snap-pac + grub-btrfs (bootable snapshots in the GRUB
+#  menu), one-command rollback, a Plymouth boot splash, the DedSec GRUB
+#  theme, an SDDM login theme, KDE theming + wallpapers, and a choice of
+#  Hyprland setups (HyDE, ML4W, end-4).
+#
+#  Every stage is optional and re-runnable.
+#
+#  Flags:
+#      -y, --defaults    say yes to every question and take every default
+#      --no-hyprland     skip the Hyprland step (useful with -y)
+#
+#  techheart.life   |   TechHeart OUT!
+#
+set -Eeuo pipefail
+
+VERSION="3.0"
+REPO_URL="https://github.com/Paulie420/2027-arch_with_sauce"
+LOG="$HOME/techheart-postinstall.log"
+
+TH_YES=0; TH_NO_HYPR=0
+for _a in "$@"; do
+  case $_a in
+    -y|--yes|--defaults) TH_YES=1 ;;
+    --no-hyprland)       TH_NO_HYPR=1 ;;
+    -h|--help) sed -n '/^#  Flags:/,/^#  techheart.life/p' "$0" | sed 's/^#//'; exit 0 ;;
+    *) printf 'Unknown option: %s   (try --help)\n' "$_a" >&2; exit 2 ;;
+  esac
+done
+# Colour goes to the screen; the log gets a clean, greppable copy.
+# Capture TTY state BEFORE the redirect: tee makes stdout a pipe, so a later
+# `[[ -t 1 ]]` is always false and colour would silently disable itself.
+TH_TTY=0
+[[ -t 1 ]] && TH_TTY=1
+
+exec > >(tee >(sed -u 's/\x1b\[[0-9;]*[mK]//g' >> "$LOG")) 2>&1
+
+# Prompts read from the real terminal so `curl ... | bash` still works.
+if [[ -r /dev/tty ]]; then exec 3</dev/tty; else exec 3<&0; fi
+
+TH_COLOR=$TH_TTY
+[[ -n ${NO_COLOR:-} ]] && TH_COLOR=0
+case ${TERM:-} in dumb) TH_COLOR=0 ;; esac
+
+if (( TH_COLOR )); then
+  B=$'\e[1m'; DIM=$'\e[2m'; R=$'\e[0m'
+  CY=$'\e[38;2;34;211;238m'; OR=$'\e[38;2;251;146;60m'
+  RD=$'\e[38;2;244;63;94m';  GN=$'\e[38;2;74;222;128m'
+  YL=$'\e[38;2;250;204;21m'; GY=$'\e[38;2;110;110;130m'
+else
+  B=""; DIM=""; R=""; CY=""; OR=""; RD=""; GN=""; YL=""; GY=""
+fi
+
+blend() {
+  local s r1 g1 b1 r2 g2 b2 n i r g b
+  s=$1; r1=$2; g1=$3; b1=$4; r2=$5; g2=$6; b2=$7
+  if (( ! TH_COLOR )); then printf '%s\n' "$s"; return; fi
+  n=${#s}; (( n < 2 )) && n=2
+  for (( i=0; i<${#s}; i++ )); do
+    r=$(( r1 + (r2-r1)*i/(n-1) )); g=$(( g1 + (g2-g1)*i/(n-1) )); b=$(( b1 + (b2-b1)*i/(n-1) ))
+    printf '\e[38;2;%d;%d;%dm%s' "$r" "$g" "$b" "${s:i:1}"
+  done
+  printf '\e[0m\n'
+}
+
+vblend() {
+  local -n _ls=$1; local r1=$2 g1=$3 b1=$4 r2=$5 g2=$6 b2=$7
+  local n=${#_ls[@]} i r g b
+  (( n < 2 )) && n=2
+  for (( i=0; i<${#_ls[@]}; i++ )); do
+    if (( TH_COLOR )); then
+      r=$(( r1 + (r2-r1)*i/(n-1) )); g=$(( g1 + (g2-g1)*i/(n-1) )); b=$(( b1 + (b2-b1)*i/(n-1) ))
+      printf '\e[38;2;%d;%d;%dm%s\e[0m\n' "$r" "$g" "$b" "${_ls[i]}"
+    else
+      printf '%s\n' "${_ls[i]}"
+    fi
+  done
+}
+
+# shellcheck disable=SC2034  # consumed via nameref in vblend
+TH_ART=(
+'   ██████╗  ██████╗ ███████╗████████╗    ██╗███╗   ██╗███████╗████████╗ █████╗ ██╗     ██╗     '
+'   ██╔══██╗██╔═══██╗██╔════╝╚══██╔══╝    ██║████╗  ██║██╔════╝╚══██╔══╝██╔══██╗██║     ██║     '
+'   ██████╔╝██║   ██║███████╗   ██║       ██║██╔██╗ ██║███████╗   ██║   ███████║██║     ██║     '
+'   ██╔═══╝ ██║   ██║╚════██║   ██║       ██║██║╚██╗██║╚════██║   ██║   ██╔══██║██║     ██║     '
+'   ██║     ╚██████╔╝███████║   ██║       ██║██║ ╚████║███████║   ██║   ██║  ██║███████╗███████╗'
+'   ╚═╝      ╚═════╝ ╚══════╝   ╚═╝       ╚═╝╚═╝  ╚═══╝╚══════╝   ╚═╝   ╚═╝  ╚═╝╚══════╝╚══════╝'
+)
+
+# Choices made during installation, if the installer left them.
+DESKTOP=""
+# shellcheck disable=SC1091,SC2034  # optional file; sets DESKTOP/GPU_KIND/etc.
+[[ -r /etc/techheart/config ]] && . /etc/techheart/config
+
+banner() {
+  clear 2>/dev/null || true
+  local cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
+  echo
+  if (( cols >= 98 )); then
+    vblend TH_ART 251 146 60 192 132 252
+  else
+    blend "  ═══  T E C H H E A R T   ·   P O S T - I N S T A L L  ═══" 251 146 60 192 132 252
+  fi
+  echo
+  blend "     snapshots · rollback · plymouth · grub · catppuccin · hyprland" 34 211 238 251 146 60
+  echo
+}
+
+TH_STEP=0
+TH_OPEN=0
+step() {
+  (( TH_OPEN )) && printf '%s\n' "${GY}  └──────${R}"
+  TH_STEP=$((TH_STEP+1)); TH_OPEN=1
+  echo
+  blend "  ┌─  $1" 251 146 60 192 132 252
+  printf '%s\n' "${GY}  │${R}"
+}
+say()  { printf '%s\n' "${GY}  │${R}  $*"; }
+ok()   { printf '%s\n' "${GY}  │${R}  ${GN}✔${R} $*"; }
+warn() { printf '%s\n' "${GY}  │${R}  ${YL}▲${R} $*"; }
+info() { printf '%s\n' "${GY}  │${R}  ${DIM}$*${R}"; }
+die()  { printf '\n%s\n' "  ${RD}${B}✗ ${R}$*" >&2; printf '%s\n\n' "  ${DIM}Log: ${LOG}${R}" >&2; exit 1; }
+
+ask_v() { # ask_v VAR "prompt" [default]
+  local __v=$1 __p=$2 __d=${3-} __in
+  if (( TH_YES )) && [[ -n $__d ]]; then
+    printf '%s\n' "${GY}  │${R}  ${OR}?${R} $__p ${DIM}[$__d]${R}: ${GN}${__d}${R} ${DIM}(auto)${R}"
+    printf -v "$__v" '%s' "$__d"
+    return 0
+  fi
+  if [[ -n $__d ]]; then
+    read -u 3 -rp "${GY}  │${R}  ${OR}?${R} $__p ${DIM}[$__d]${R}: " __in
+    __in=${__in:-$__d}
+  else
+    read -u 3 -rp "${GY}  │${R}  ${OR}?${R} $__p: " __in
+  fi
+  printf -v "$__v" '%s' "$__in"
+}
+
+yn() { # yn "question" [default Y|N]
+  local q=$1 d=${2:-Y} a p
+  [[ $d == Y ]] && p="Y/n" || p="y/N"
+  if (( TH_YES )); then
+    printf '%s\n' "${GY}  │${R}  ${OR}?${R} $q ${DIM}[$p]${R} ${GN}${d}${R} ${DIM}(auto)${R}"
+    [[ $d == Y ]]; return
+  fi
+  read -u 3 -rp "${GY}  │${R}  ${OR}?${R} $q ${DIM}[$p]${R} " a
+  a=${a:-$d}
+  [[ $a =~ ^[Yy] ]]
+}
+
+# Clone without the "Cloning into…" / progress spew. On failure the real
+# error is shown — quiet is for the happy path, not for hiding problems.
+gclone() { # gclone URL DEST [extra git args…]
+  local url=$1 dest=$2; shift 2
+  local errf; errf=$(mktemp)
+  if git clone --quiet --depth 1 "$@" "$url" "$dest" 2>"$errf"; then
+    rm -f "$errf"; return 0
+  fi
+  warn "Could not clone ${url##*/}"
+  sed 's/^/      /' "$errf" | head -4
+  rm -f "$errf"
+  return 1
+}
+
+[[ $EUID -ne 0 ]] || die "Run as your normal user, not root. It will sudo when needed."
+
+# ── one password, not fifteen ───────────────────────────────────────────────
+# Ask once, then keep the sudo timestamp warm in the background for as long
+# as this script lives. Every later `sudo` — including the ones paru and
+# makepkg run internally — finds a valid ticket and never prompts again.
+#
+# Nothing is stored: no password is captured, cached or written anywhere.
+# This just refreshes the timer sudo already keeps for this terminal.
+banner
+printf '%s\n' "  ${DIM}Your password is asked once, right here. Every step after this${R}"
+printf '%s\n\n' "  ${DIM}reuses it — you will not be asked again.${R}"
+sudo -v || die "sudo access is required."
+( while kill -0 "$$" 2>/dev/null; do sudo -n true 2>/dev/null; sleep 45; done ) &
+TH_SUDO_PID=$!
+# Also drop the ticket on the way out, so a walked-away-from terminal is not
+# left with passwordless sudo for the next five minutes.
+trap 'kill "$TH_SUDO_PID" 2>/dev/null || true; sudo -k 2>/dev/null || true' EXIT
+
+# ─────────────────────────────────────────────────────── 1. sanity + AUR helper ──
+step "1. CHECKS"
+[[ $(findmnt -no FSTYPE / 2>/dev/null) == btrfs ]] || die "/ is not Btrfs. Wrong machine?"
+
+# Everything below downloads packages and clones repos — no network, no point.
+if ! ping -c1 -W3 archlinux.org >/dev/null 2>&1; then
+  die "No internet connection. Connect first (KDE tray icon, or run: nmtui), then re-run."
+fi
+ok "Root is Btrfs"
+[[ $(findmnt -no OPTIONS / 2>/dev/null) == *subvol=/@* ]] || warn "Root is not on subvol=@ — rollback may not work."
+grep -q subvolid /etc/fstab && warn "subvolid found in /etc/fstab — rollback will silently fail. Remove it." || ok "fstab clean"
+
+step "2. AUR HELPER"
+# One variable drives every AUR call below, so switching helpers is a
+# one-line change rather than a find-and-replace.
+AUR=""
+if   command -v paru >/dev/null; then AUR=paru; ok "paru already installed"
+elif command -v yay  >/dev/null; then AUR=yay;  ok "yay already installed"
+else
+  say "An AUR helper builds packages that are not in the official repos —"
+  say "the browsers you picked, the SDDM and Plymouth themes, the rollback"
+  say "tooling. Two good ones, and honestly you cannot go wrong:"
+  echo
+  say "   ${B}1${R})  paru   ${DIM}Rust, reviews PKGBUILDs by default, actively developed${R}"
+  say "                 ${DIM}the TechHeart default${R}"
+  say "   ${B}2${R})  yay    ${DIM}Go, the one most guides and forum posts assume${R}"
+  echo
+  info "Both are built from source, never the -bin packages: those chase"
+  info "libalpm.so.XX and break the next time pacman is upgraded."
+  echo
+  asel=""
+  ask_v asel "Choose 1-2" "1"
+  case $asel in 2) AUR=yay ;; *) AUR=paru ;; esac
+
+  info "Building ${AUR} from source…"
+  tmp=$(mktemp -d)
+  gclone "https://aur.archlinux.org/${AUR}.git" "$tmp/$AUR" \
+    || die "Could not fetch the ${AUR} PKGBUILD. Check your network."
+  ( cd "$tmp/$AUR" && makepkg -si --noconfirm ) || die "${AUR} failed to build."
+  rm -rf "$tmp"
+  command -v "$AUR" >/dev/null || die "${AUR} built but is not on PATH."
+  ok "${AUR} installed"
+fi
+# Remember it, so a re-run and the docs agree with reality.
+sudo mkdir -p /etc/techheart
+printf 'AUR_HELPER=%s\n' "$AUR" | sudo tee /etc/techheart/aur-helper >/dev/null
+
+# ─────────────────────────────────────────────────────── 2b. the browsers you picked ──
+# You already answered "which browsers" during the install. Asking again here
+# was the script forgetting, not you changing your mind — so it just builds
+# what you chose. Repo browsers were installed during pacstrap; these are the
+# AUR ones, which could not be built before the system existed.
+QUEUE=/etc/techheart/aur-queue
+if [[ -s $QUEUE ]]; then
+  step "2b. THE BROWSERS YOU PICKED DURING INSTALL"
+  mapfile -t QPKGS < <(grep -v '^\s*$' "$QUEUE")
+  say "Queued by the installer: ${B}${QPKGS[*]}${R}"
+  info "AUR builds — these could not run during pacstrap, so they run now."
+  info "Building from source takes a few minutes per browser."
+  echo
+  if "$AUR" -S --needed --noconfirm "${QPKGS[@]}"; then
+    ok "Installed: ${QPKGS[*]}"
+    sudo rm -f "$QUEUE"
+  else
+    warn "One or more AUR builds failed. The queue is kept at $QUEUE."
+    warn "Retry a single one with:  ${AUR} -S <name>"
+  fi
+elif [[ -r /etc/techheart/config ]] && [[ -n ${BROWSER_REPO:-} ]]; then
+  step "2b. BROWSERS"
+  ok "Already installed during the base install: ${BROWSER_REPO}"
+fi
+
+# ────────────────────────────────────────────────────────────────── 3. snapshots ──
+if yn "Set up Btrfs snapshots with a bootable GRUB menu?"; then
+  step "3. SNAPPER + GRUB-BTRFS"
+
+  if sudo snapper -c root list >/dev/null 2>&1; then
+    ok "snapper config 'root' already exists"
+  else
+    # snapper insists on making its own .snapshots subvolume; we already have
+    # @snapshots mounted there. This is the standard hand-over dance.
+    info "Creating the snapper config…"
+    sudo umount /.snapshots 2>/dev/null || true
+    sudo rm -rf /.snapshots
+    sudo snapper -c root create-config /
+    sudo btrfs subvolume delete /.snapshots 2>/dev/null || true
+    sudo mkdir -p /.snapshots
+    sudo mount -a
+    sudo chmod 750 /.snapshots
+    sudo chown :wheel /.snapshots
+    ok "snapper configured"
+  fi
+
+  [[ $(findmnt -no OPTIONS /.snapshots 2>/dev/null) == *@snapshots* ]] \
+    || die "/.snapshots is not on subvol=@snapshots — grub-btrfs will find nothing. Check /etc/fstab."
+  ok "/.snapshots correctly mounted"
+
+  info "Tuning retention…"
+  sudo sed -i \
+    -e 's/^ALLOW_GROUPS=.*/ALLOW_GROUPS="wheel"/' \
+    -e 's/^SYNC_ACL=.*/SYNC_ACL="yes"/' \
+    -e 's/^TIMELINE_CREATE=.*/TIMELINE_CREATE="yes"/' \
+    -e 's/^TIMELINE_MIN_AGE=.*/TIMELINE_MIN_AGE="1800"/' \
+    -e 's/^TIMELINE_LIMIT_HOURLY=.*/TIMELINE_LIMIT_HOURLY="5"/' \
+    -e 's/^TIMELINE_LIMIT_DAILY=.*/TIMELINE_LIMIT_DAILY="7"/' \
+    -e 's/^TIMELINE_LIMIT_WEEKLY=.*/TIMELINE_LIMIT_WEEKLY="2"/' \
+    -e 's/^TIMELINE_LIMIT_MONTHLY=.*/TIMELINE_LIMIT_MONTHLY="2"/' \
+    -e 's/^TIMELINE_LIMIT_YEARLY=.*/TIMELINE_LIMIT_YEARLY="0"/' \
+    -e 's/^NUMBER_LIMIT=.*/NUMBER_LIMIT="20"/' \
+    /etc/snapper/configs/root
+  sudo systemctl enable --now snapper-timeline.timer snapper-cleanup.timer >/dev/null
+  ok "Timers enabled"
+
+  # /boot is a separate FAT32 partition, so grub-btrfs' boot-partition
+  # detection is unreliable. Without this it prints "No snapshots found.
+  # Nothing to do. Abort." and generates an empty menu.
+  [[ -f /etc/default/grub-btrfs/config ]] \
+    || die "grub-btrfs config missing — is the grub-btrfs package installed?"
+  info "Configuring grub-btrfs…"
+  sudo sed -i \
+    -e 's|^#\?GRUB_BTRFS_OVERRIDE_BOOT_PARTITION_DETECTION=.*|GRUB_BTRFS_OVERRIDE_BOOT_PARTITION_DETECTION="true"|' \
+    -e 's|^#\?GRUB_BTRFS_SUBMENUNAME=.*|GRUB_BTRFS_SUBMENUNAME="TechHeart Snapshots"|' \
+    -e 's|^#\?GRUB_BTRFS_LIMIT=.*|GRUB_BTRFS_LIMIT="25"|' \
+    /etc/default/grub-btrfs/config
+  grep -q '^GRUB_BTRFS_OVERRIDE_BOOT_PARTITION_DETECTION="true"' /etc/default/grub-btrfs/config \
+    || die "Could not set the boot-partition override."
+  ok "grub-btrfs configured"
+
+  # A snapshot must exist BEFORE grub-mkconfig, or there is nothing to list.
+  if [[ $(sudo snapper -c root list | wc -l) -le 3 ]]; then
+    sudo snapper -c root create -d "TechHeart base install"
+    ok "Baseline snapshot created"
+  fi
+
+  info "Regenerating the GRUB menu…"
+  sudo grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | grep -i -A4 'grub-btrfs' || true
+
+  cnt=$(sudo grep -c menuentry /boot/grub/grub-btrfs.cfg 2>/dev/null || echo 0)
+  [[ $cnt -gt 0 ]] && ok "Snapshot entries in GRUB: $cnt" \
+                   || warn "No snapshot entries generated — check 'snapper list' and /.snapshots"
+
+  # The Arch package ships the snapper path by default, but the Timeshift
+  # variant exists and will never see snapper's snapshots.
+  _gbd_unit=$(systemctl cat grub-btrfsd 2>/dev/null || true)
+  if [[ $_gbd_unit == *timeshift-auto* ]]; then
+    warn "grub-btrfsd is watching the Timeshift path; pointing it at /.snapshots"
+    sudo mkdir -p /etc/systemd/system/grub-btrfsd.service.d
+    printf '[Service]\nExecStart=\nExecStart=/usr/bin/grub-btrfsd --syslog /.snapshots\n' \
+      | sudo tee /etc/systemd/system/grub-btrfsd.service.d/override.conf >/dev/null
+    sudo systemctl daemon-reload
+  fi
+  sudo systemctl enable --now grub-btrfsd >/dev/null
+  ok "grub-btrfsd running"
+
+  info "Snapshots appear in a SUBMENU near the bottom of the GRUB screen"
+  info "named 'TechHeart Snapshots'. Highlight it and press Enter."
+fi
+
+# ─────────────────────────────────────────────────────────────────── 4. rollback ──
+if yn "Install rollback tooling (snapper-rollback + Btrfs Assistant GUI)?"; then
+  step "4. ROLLBACK"
+  # Plain 'snapper rollback' fails on a subvol=@ layout: its ambit detection
+  # relies on the Btrfs default subvolume, which this layout never sets.
+  "$AUR" -S --needed --noconfirm snapper-rollback btrfs-assistant || warn "AUR build had trouble."
+  sudo mkdir -p /btrfsroot
+  sudo tee /etc/snapper-rollback.conf >/dev/null <<'CONF'
+[root]
+subvol_main      = @
+subvol_snapshots = @snapshots
+mountpoint       = /btrfsroot
+dev              = /dev/mapper/cryptroot
+CONF
+  ok "snapper-rollback configured"
+  info "Usage:  snapper list  ->  sudo snapper-rollback <N>  ->  reboot"
+  info "Booting a snapshot from GRUB is a read-only test drive; nothing persists."
+fi
+
+# ─────────────────────────────────────────────────────────────────── 5. plymouth ──
+if yn "Install a Plymouth boot splash?"; then
+  step "5. PLYMOUTH BOOT SPLASH"
+  info "The three-dot spinner you saw at boot is Plymouth's DEFAULT theme —"
+  info "the installer enables Plymouth but cannot install themes. Because the"
+  info "stick unlocks the disk with no typing, this splash is what covers the"
+  info "ENTIRE boot: firmware handoff to login screen, uninterrupted."
+  echo
+  say "   ${B}1${R})  Optimus       ${DIM}sweeping arc · the TechHeart pick${R}"
+  say "   ${B}2${R})  Hexagon       ${DIM}honeycomb pulse, dark and geometric${R}"
+  say "   ${B}3${R})  Cuts          ${DIM}sharp diagonal wipes, very fast${R}"
+  say "   ${B}4${R})  Deus Ex       ${DIM}amber cyberpunk, heavy on the sci-fi${R}"
+  say "   ${B}5${R})  Sphere        ${DIM}rotating wireframe globe${R}"
+  say "   ${B}6${R})  Spinner       ${DIM}ships with Plymouth · nothing to download${R}"
+  say "   ${B}7${R})  Keep current"
+  echo
+  info "1-5 come from github.com/adi1090x/plymouth-themes (200+ themes)."
+  echo
+  psel=""
+  ask_v psel "Choose 1-7" "1"
+
+  pname=""
+  case $psel in
+    2) pname="hexagon" ;;
+    3) pname="cuts"    ;;
+    4) pname="deus_ex" ;;
+    5) pname="sphere"  ;;
+    6) pname="spinner" ;;
+    7) pname=""; info "Leaving the current theme alone." ;;
+    *) pname="optimus" ;;
+  esac
+
+  # "spinner" and "bgrt" ship inside the plymouth package itself.
+  if [[ -n $pname && ! -d /usr/share/plymouth/themes/$pname ]]; then
+    tmp=$(mktemp -d)
+    # Clone the index only — no blobs, no checkout. The pack a theme lives in
+    # (pack_1 … pack_4) has moved between releases, so the path is looked up
+    # at runtime instead of hardcoded.
+    if gclone https://github.com/adi1090x/plymouth-themes.git "$tmp/pt" \
+         --filter=blob:none --no-checkout; then
+      tpath=$(git -C "$tmp/pt" ls-tree -r --name-only HEAD \
+              | grep -m1 -E "/${pname}/${pname}\.plymouth$" || true)
+      if [[ -n $tpath ]]; then
+        tdir=$(dirname "$tpath")
+        git -C "$tmp/pt" sparse-checkout init --cone >/dev/null 2>&1
+        git -C "$tmp/pt" sparse-checkout set "$tdir" >/dev/null 2>&1
+        git -C "$tmp/pt" checkout --quiet 2>/dev/null || true
+        if [[ -f "$tmp/pt/$tdir/${pname}.plymouth" ]]; then
+          # The .plymouth descriptor hardcodes
+          # ImageDir=/usr/share/plymouth/themes/<name>, so the destination
+          # directory has to be exactly that name.
+          sudo cp -r "$tmp/pt/$tdir" /usr/share/plymouth/themes/
+          ok "Downloaded ${pname} (from ${tdir%%/*})"
+        else
+          warn "Checked out ${tdir} but the theme files are not there."
+        fi
+      else
+        warn "'${pname}' is not in the theme repo any more."
+        info "Available there right now (first 20):"
+        git -C "$tmp/pt" ls-tree -r --name-only HEAD 2>/dev/null \
+          | sed -n 's|.*/\([^/]*\)/\1\.plymouth$|      \1|p' | sort -u | head -20
+      fi
+    fi
+    rm -rf "$tmp"
+  fi
+
+  if [[ -n $pname ]]; then
+    if [[ -d /usr/share/plymouth/themes/$pname ]]; then
+      sudo plymouth-set-default-theme -R "$pname"
+      # -R rebuilds the initramfs; if that failed the old theme is still live.
+      if [[ $(plymouth-set-default-theme 2>/dev/null) == "$pname" ]]; then
+        ok "${pname} is active — it covers the whole silent boot"
+        info "Change it any time:  sudo plymouth-set-default-theme -R <name>"
+        info "See what is installed: plymouth-set-default-theme --list"
+      else
+        warn "Theme did not apply — the initramfs rebuild may have failed."
+      fi
+    else
+      warn "Theme not installed; the boot splash is unchanged."
+      warn "Everything else continues normally."
+    fi
+  fi
+fi
+
+# ──────────────────────────────────────────────────────────────────── 6. dedsec ──
+if yn "Install the DedSec GRUB theme?"; then
+  step "6. DEDSEC GRUB"
+  tmp=$(mktemp -d)
+  gclone https://gitlab.com/VandalByte/dedsec-grub-theme.git "$tmp/ded" \
+    || { warn "Could not reach GitLab; skipping the GRUB theme."; tmp=""; }
+  if [[ -n $tmp ]]; then
+    say "Styles: brainwash compact comments firewall fuckery hackerden legion"
+    say "        lovetrap mashup reaper redskull stalker spam spyware strike"
+    say "        sitedown trolls tremor unite wannacry wrench"
+    info "'hackerden' is closest to the TechHeart palette."
+    ( cd "$tmp/ded" && sudo python3 dedsec-theme.py --install )
+    rm -rf "$tmp"
+    grep -q '^GRUB_THEME' /etc/default/grub && ok "GRUB_THEME set" || warn "GRUB_THEME not set."
+    cnt=$(sudo grep -c menuentry /boot/grub/grub-btrfs.cfg 2>/dev/null || echo 0)
+    [[ $cnt -gt 0 ]] && ok "Snapshot entries survived: $cnt"
+  fi
+fi
+
+# ──────────────────────────────────────────────────────────── 7. kde themes ──
+THEME_ACCENT_HEX="#89b4fa"; THEME_BG_HEX="#1e1e2e"; THEME_NAME="catppuccin"
+if pacman -Qq plasma-desktop >/dev/null 2>&1 && yn "Theme KDE Plasma?"; then
+  step "7. KDE THEME"
+  say "   ${B}1${R})  Catppuccin Mocha   ${DIM}soft pastel dark · the TechHeart default${R}"
+  say "   ${B}2${R})  Nordic             ${DIM}cool blue-grey, very popular${R}"
+  say "   ${B}3${R})  Dracula            ${DIM}high-contrast purple/green${R}"
+  say "   ${B}4${R})  Tokyo Night        ${DIM}deep navy, neon accents${R}"
+  say "   ${B}5${R})  Gruvbox Dark       ${DIM}warm retro amber${R}"
+  echo
+  info "These install the widget/icon/cursor themes. KDE's own"
+  info "System Settings > Colors & Themes > Get New Global Themes has"
+  info "hundreds more if none of these fit."
+  echo
+  tsel=""
+  ask_v tsel "Choose 1-5" "1"
+
+  sudo pacman -S --needed --noconfirm papirus-icon-theme kvantum || true
+  case $tsel in
+    2) THEME_NAME="nordic";     THEME_ACCENT_HEX="#88c0d0"; THEME_BG_HEX="#2e3440"
+       "$AUR" -S --needed --noconfirm nordic-theme nordzy-cursors || warn "Some Nordic packages failed." ;;
+    3) THEME_NAME="dracula";    THEME_ACCENT_HEX="#bd93f9"; THEME_BG_HEX="#282a36"
+       "$AUR" -S --needed --noconfirm dracula-gtk-theme dracula-icons-git || warn "Some Dracula packages failed." ;;
+    4) THEME_NAME="tokyonight"; THEME_ACCENT_HEX="#7aa2f7"; THEME_BG_HEX="#1a1b26"
+       "$AUR" -S --needed --noconfirm tokyonight-gtk-theme-git || warn "Some Tokyo Night packages failed." ;;
+    5) THEME_NAME="gruvbox";    THEME_ACCENT_HEX="#fabd2f"; THEME_BG_HEX="#282828"
+       "$AUR" -S --needed --noconfirm gruvbox-plus-icon-theme gtk-theme-gruvbox || warn "Some Gruvbox packages failed." ;;
+    *) THEME_NAME="catppuccin"; THEME_ACCENT_HEX="#89b4fa"; THEME_BG_HEX="#1e1e2e"
+       "$AUR" -S --needed --noconfirm catppuccin-gtk-theme-mocha catppuccin-cursors-mocha \
+                                    kvantum-theme-catppuccin-git || warn "Some Catppuccin packages failed." ;;
+  esac
+  "$AUR" -S --needed --noconfirm ttf-jetbrains-mono-nerd >/dev/null 2>&1 || true
+  ok "Theme packages installed: ${THEME_NAME}"
+  info "Apply in System Settings > Colors & Themes, then set Kvantum"
+  info "as the application style under Appearance > Application Style."
+fi
+
+# ────────────────────────────────────────────────────────────── 7b. sddm theme ──
+if pacman -Qq sddm >/dev/null 2>&1 && yn "Theme the SDDM login screen?"; then
+  step "7b. SDDM THEME"
+  say "   ${B}1${R})  Catppuccin         ${DIM}matches the Catppuccin desktop${R}"
+  say "   ${B}2${R})  Sugar Candy        ${DIM}blurred wallpaper, very popular${R}"
+  say "   ${B}3${R})  Astronaut          ${DIM}many built-in variants${R}"
+  say "   ${B}4${R})  Corners            ${DIM}minimal, Catppuccin palette${R}"
+  say "   ${B}5${R})  Leave Breeze       ${DIM}KDE default, always works${R}"
+  echo
+  warn "A broken SDDM theme means a black login screen. Preview before"
+  warn "you log out — the command is printed after installation."
+  echo
+  ssel=""
+  ask_v ssel "Choose 1-5" "1"
+
+  # Plasma 6's greeter is Qt6. qt6-multimedia and qt6-virtualkeyboard are not
+  # optional extras — the Astronaut theme (and several others) load them at
+  # greeter start, and a missing one is exactly how you get a black screen
+  # with a working password field you cannot see.
+  sudo pacman -S --needed --noconfirm \
+    qt6-svg qt6-declarative qt6-5compat qt6-multimedia qt6-virtualkeyboard || true
+
+  # Ask pacman which directory the package actually created, instead of
+  # hardcoding a name. Upstream renames these constantly — "Sugar-Candy" vs
+  # "sugar-candy", "catppuccin-mocha" vs "catppuccin" — and every rename used
+  # to end as "Theme directory not found, keeping Breeze".
+  theme_dir_of_pkg() { # theme_dir_of_pkg PKGNAME -> theme directory name
+    pacman -Qlq "$1" 2>/dev/null \
+      | sed -n 's|^/usr/share/sddm/themes/\([^/]\+\)/.*|\1|p' \
+      | sort -u | head -1
+  }
+
+  sddm_pkg=""; sddm_theme=""; sddm_failed=0
+  case $ssel in
+    2) sddm_pkg="sddm-sugar-candy-git" ;;
+    3) sddm_pkg="sddm-astronaut-theme" ;;
+    4) sddm_pkg="sddm-theme-corners-git" ;;
+    5) info "Keeping Breeze — it is the one theme that cannot break." ;;
+    *) sddm_pkg="catppuccin-sddm-theme-mocha" ;;
+  esac
+
+  if [[ -n $sddm_pkg ]]; then
+    info "Building ${sddm_pkg}…"
+    if "$AUR" -S --needed --noconfirm "$sddm_pkg"; then
+      sddm_theme=$(theme_dir_of_pkg "$sddm_pkg")
+      # Some PKGBUILDs install under a differently-named package (a -git split,
+      # say). Fall back to the newest directory under themes/, which is the one
+      # that was just created.
+      if [[ -z $sddm_theme ]]; then
+        sddm_theme=$(find /usr/share/sddm/themes -maxdepth 1 -mindepth 1 -type d \
+                       -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+        [[ -n $sddm_theme ]] && info "Package file list was empty; using newest theme dir: ${sddm_theme}"
+      fi
+    else
+      sddm_failed=1
+      warn "${sddm_pkg} failed to BUILD — this is an AUR problem, not a"
+      warn "missing directory. Check it at https://aur.archlinux.org/packages/${sddm_pkg}"
+    fi
+  fi
+
+  # A theme with no Main.qml is a black login screen. Refuse to point SDDM at
+  # one, however successful the build claimed to be.
+  if [[ -n $sddm_theme ]] && [[ ! -f /usr/share/sddm/themes/$sddm_theme/Main.qml ]]; then
+    warn "${sddm_theme} has no Main.qml — that would be a black login screen."
+    sddm_theme=""
+  fi
+
+  if [[ -n $sddm_theme ]]; then
+    sudo mkdir -p /etc/sddm.conf.d
+    printf '[Theme]\nCurrent=%s\n' "$sddm_theme" \
+      | sudo tee /etc/sddm.conf.d/10-theme.conf >/dev/null
+    # Read it back: a tee into a full or read-only /etc fails quietly enough.
+    if grep -q "^Current=${sddm_theme}$" /etc/sddm.conf.d/10-theme.conf 2>/dev/null; then
+      ok "SDDM theme set: ${B}${sddm_theme}${R}"
+    else
+      warn "Could not write /etc/sddm.conf.d/10-theme.conf — theme NOT applied."
+    fi
+    info "Preview it WITHOUT logging out:"
+    info "  sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/${sddm_theme}"
+    info "If it looks wrong:  sudo rm /etc/sddm.conf.d/10-theme.conf"
+  elif [[ $ssel != 5 ]]; then
+    (( sddm_failed )) \
+      && warn "Keeping Breeze because the build failed (see above)." \
+      || warn "Keeping Breeze — the package installed nothing under /usr/share/sddm/themes."
+    info "Themes already available here:"
+    ls -1 /usr/share/sddm/themes 2>/dev/null | sed 's/^/      /' || true
+  fi
+fi
+
+# ─────────────────────────────────────────────────────────────── 7c. wallpapers ──
+if yn "Generate wallpapers matching your theme?"; then
+  step "7c. WALLPAPERS"
+  if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
+    sudo pacman -S --needed --noconfirm imagemagick || warn "ImageMagick install failed."
+  fi
+  IM=$(command -v magick || command -v convert || true)
+  if [[ -z $IM ]]; then
+    warn "No ImageMagick — skipping wallpapers."
+  else
+    # Generated locally rather than downloaded: no licences to worry about, no
+    # dead links a year from now, and the colours match the theme exactly.
+    WPDIR="$HOME/Pictures/Wallpapers/TechHeart"
+    mkdir -p "$WPDIR"
+    res="2560x1440"
+    "$IM" -size "$res" "gradient:${THEME_BG_HEX}-${THEME_ACCENT_HEX}" \
+          -swirl 40 "$WPDIR/${THEME_NAME}-swirl.png" 2>/dev/null || true
+    "$IM" -size "$res" "radial-gradient:${THEME_ACCENT_HEX}-${THEME_BG_HEX}" \
+          "$WPDIR/${THEME_NAME}-radial.png" 2>/dev/null || true
+    "$IM" -size "$res" "xc:${THEME_BG_HEX}" \
+          -fill "${THEME_ACCENT_HEX}" -draw "circle 1280,720 1280,240" \
+          -blur 0x120 "$WPDIR/${THEME_NAME}-glow.png" 2>/dev/null || true
+    "$IM" -size "$res" "gradient:${THEME_BG_HEX}-${THEME_ACCENT_HEX}" \
+          -function sinusoid 6,-90 "$WPDIR/${THEME_NAME}-waves.png" 2>/dev/null || true
+
+    # Count only files that are actually valid images, not zero-byte stubs.
+    made=0
+    for f in "$WPDIR/${THEME_NAME}"-*.png; do
+      [[ -s $f ]] || continue
+      if command -v identify >/dev/null 2>&1; then
+        identify "$f" >/dev/null 2>&1 || { rm -f "$f"; continue; }
+      fi
+      made=$((made+1))
+    done
+    if (( made > 0 )); then
+      ok "Generated ${made} wallpaper(s) in ${WPDIR}"
+
+      # ── make them show up in KDE's wallpaper picker ──────────────────────
+      # Loose .png files dropped into /usr/share/wallpapers do NOT appear in
+      # the picker — Plasma lists wallpaper *packages*, and a package is a
+      # directory with metadata.json and contents/images/<WxH>.png inside it.
+      # That is why the old version's files were invisible.
+      #
+      # Built under ~/.local/share/wallpapers, which Plasma scans exactly like
+      # the system directory: no sudo, and they follow the user's home.
+      KDEWP="$HOME/.local/share/wallpapers"
+      pkgd=0
+      for f in "$WPDIR/${THEME_NAME}"-*.png; do
+        [[ -s $f ]] || continue
+        bn=$(basename "$f" .png)                    # e.g. catppuccin-swirl
+        pretty="TechHeart ${bn//-/ }"
+        d="$KDEWP/TechHeart-${bn}"
+        mkdir -p "$d/contents/images"
+        cp -f "$f" "$d/contents/images/${res}.png"
+        cat > "$d/metadata.json" <<META
+{
+    "KPlugin": {
+        "Id": "TechHeart-${bn}",
+        "Name": "${pretty}",
+        "License": "CC0",
+        "Authors": [ { "Name": "TechHeart" } ]
+    },
+    "X-KDE-PluginInfo-Name": "TechHeart-${bn}"
+}
+META
+        pkgd=$((pkgd+1))
+      done
+
+      if (( pkgd )); then
+        ok "${pkgd} wallpaper(s) added to KDE's picker"
+        info "Right-click the desktop > Configure Desktop and Wallpaper —"
+        info "they are in the list under the name 'TechHeart …'."
+        info "Plain PNGs are also in ${WPDIR} for anything else that wants a file."
+      else
+        info "Plain PNGs are in ${WPDIR}"
+      fi
+      info "Sugar Candy SDDM can use one too: set Background= in its theme.conf"
+    else
+      warn "ImageMagick produced nothing — check that it is installed correctly."
+    fi
+  fi
+fi
+
+# ──────────────────────────────────────────────────────────────────── 8. hygiene ──
+step "8. HYGIENE"
+sudo systemctl enable --now reflector.timer paccache.timer firewalld >/dev/null 2>&1 || true
+ok "Mirror refresh, cache trim and firewall enabled"
+
+# ────────────────────────────────────────────────────────── 9b. archive the log ──
+archive_log() {
+  local dev="/dev/disk/by-label/THDATA"
+  [[ -b $dev ]] || { info "No THDATA partition found — log stays at ${LOG}"; return 0; }
+  local mp; mp=$(lsblk -no MOUNTPOINT "$(readlink -f "$dev")" 2>/dev/null | head -1)
+  local temp=0
+  if [[ -z $mp ]]; then
+    mp=/run/thdata; sudo mkdir -p "$mp"
+    sudo mount "$dev" "$mp" 2>/dev/null || { warn "Could not mount THDATA."; return 0; }
+    temp=1
+  fi
+  sudo mkdir -p "$mp/techheart"
+  sudo cp "$LOG" "$mp/techheart/postinstall-$(date +%Y%m%d-%H%M%S).log" 2>/dev/null \
+    && ok "Log archived to the key stick (THDATA)" \
+    || warn "Could not copy the log to the stick."
+  sync
+  (( temp )) && sudo umount "$mp" 2>/dev/null || true
+  return 0
+}
+
+# ────────────────────────────────────────────────────────────────────── 9. verify ──
+step "9. VERIFICATION"
+printf '\n'
+sudo snapper -c root list 2>/dev/null | tail -5 || warn "snapper not configured"
+printf '\n'
+cnt=$(sudo grep -c menuentry /boot/grub/grub-btrfs.cfg 2>/dev/null || echo 0)
+[[ $cnt -gt 0 ]] && ok "GRUB snapshot entries: $cnt" || warn "GRUB snapshot entries: 0"
+if [[ -f /swap/swapfile ]]; then
+  if [[ $(swapon --show 2>/dev/null) == */swap/swapfile* ]]; then
+    ok "Hibernation swapfile active"
+  else
+    warn "Swapfile exists but is not active — check /etc/fstab"
+  fi
+  grep -q 'resume=' /proc/cmdline && ok "resume= present on kernel cmdline" \
+    || warn "resume= missing from cmdline — hibernation will cold-boot"
+fi
+for u in grub-btrfsd snapper-timeline.timer firewalld; do
+  systemctl is-enabled "$u" >/dev/null 2>&1 && ok "$u enabled" || warn "$u not enabled"
+done
+ls /usr/share/wayland-sessions/ 2>/dev/null || true
+
+archive_log
+
+# ── switch off the first-boot nagging ───────────────────────────────────────
+# The installer left three reminders (motd, a shell banner, a desktop popup).
+# All three check for this one marker, so writing it retires all three.
+sudo mkdir -p /etc/techheart
+printf 'completed=%s\nversion=%s\nuser=%s\n' \
+  "$(date -u +%FT%TZ)" "$VERSION" "$USER" | sudo tee /etc/techheart/postinstall-done >/dev/null
+if [[ -f /etc/techheart/postinstall-done ]]; then
+  ok "First-boot reminders switched off"
+else
+  warn "Could not write the completion marker — the reminders will keep showing."
+fi
+
+cat <<FIN
+
+  ${GN}${B}System setup complete.${R}
+
+  ${B}Where your snapshots live${R} — you have three ways in, all the same data:
+
+    ${B}GRUB menu${R}   reboot, look near the bottom for the submenu
+                "TechHeart Snapshots". Highlight it, press Enter.
+                Booting one is a read-only TEST DRIVE — nothing you do
+                in there survives a reboot. That is deliberate: check
+                the snapshot is good before you commit to it.
+
+    ${B}Terminal${R}    snapper list              ${DIM}# see them all${R}
+                sudo snapper-rollback <N>  ${DIM}# commit to one${R}
+                reboot
+
+    ${B}GUI${R}         Btrfs Assistant, in your application menu. Same
+                snapshots, with a browse-and-restore interface.
+
+  ${DIM}Snapshots are taken automatically before and after every pacman${R}
+  ${DIM}transaction, plus hourly. /boot is outside Btrfs, so a rollback${R}
+  ${DIM}across a kernel update needs one extra step — it is in the guide.${R}
+
+  ${B}Still to do${R}
+    · Make a spare key stick — see RECOVERY.txt on the stick's
+      THDATA partition (or /root/RECOVERY.txt)
+    · Back up the LUKS header
+
+  ${DIM}Full guide: TechHeart-Arch-Guide.pdf on your desktop${R}
+  ${DIM}${REPO_URL}${R}
+  ${DIM}Log: ${LOG}${R}
+FIN
+
+# Give the reader a beat before the last step scrolls this away.
+printf '%s' "  ${DIM}Press any key…${R}"; read -u 3 -rsn1 _ 2>/dev/null || true; printf '\r\033[K'
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  10. HYPRLAND — deliberately LAST
+#
+#  These installers offer to reboot when they finish. Anything after them here
+#  would be skipped if the user accepts, so services, verification, log
+#  archiving and the summary have all already run. Accepting is now safe.
+# ══════════════════════════════════════════════════════════════════════════
+HYPR_DEFAULT=Y
+if [[ ${DESKTOP:-} == both ]]; then
+  say "${B}You selected KDE + Hyprland during installation.${R}"
+  info "Hyprland could not be installed then — these installers must run as"
+  info "your own user, after first boot. That is this step."
+fi
+
+(( TH_NO_HYPR )) && HYPR_DEFAULT=SKIP
+if [[ $HYPR_DEFAULT != SKIP ]] && yn "Install a Hyprland desktop alongside KDE?" "$HYPR_DEFAULT"; then
+  step "10. HYPRLAND  (final step)"
+  say "${B}Everything else is already saved${R} — this is the last step, so it is"
+  say "safe to accept the reboot these installers offer at the end."
+  echo
+  say "   ${B}1${R})  HyDE            ${DIM}~9.4k stars · 70+ themes, themepatcher,${R}"
+  say "                       ${DIM}handles GRUB + SDDM, auto-detects NVIDIA${R}"
+  say "   ${B}2${R})  ML4W            ${DIM}~4.9k stars · DE-like, GUI settings apps,${R}"
+  say "                       ${DIM}lightest option, very stable${R}"
+  say "   ${B}3${R})  end-4           ${DIM}~15k stars · Material You, most visual,${R}"
+  say "                       ${DIM}heaviest and the most tinkering${R}"
+  say "   ${B}4${R})  Plain Hyprland  ${DIM}no rice — just the compositor + basics${R}"
+  say "   ${B}5${R})  Skip"
+  echo
+  hsel=""
+  ask_v hsel "Choose 1-5" "1"
+
+  case $hsel in
+    1)
+      say "${B}HyDE${R} — its installer is interactive; read each prompt."
+      info "It manages SDDM and GRUB itself, so it may replace the themes"
+      info "chosen in steps 6 and 7b. That is expected."
+      if yn "Hand over to HyDE's installer?"; then
+        d="$HOME/HyDE"
+        [[ -d $d ]] || gclone https://github.com/HyDE-Project/HyDE "$d"
+        if [[ -x "$d/Scripts/install.sh" ]]; then
+          ( cd "$d/Scripts" && ./install.sh ) || warn "HyDE's installer reported an error."
+          info "If it failed with 'deez-dots not found', run: cd ~/HyDE/Scripts && ./install.sh -p"
+        else
+          warn "HyDE's install.sh not found — upstream layout may have changed."
+        fi
+      fi ;;
+    2)
+      say "${B}ML4W${R} — installs from ml4w.com, the upstream-documented route."
+      if yn "Hand over to ML4W's installer?"; then
+        # Never pipe an unvalidated download into bash: a 403 or captive-portal
+        # page would otherwise be executed as a shell script.
+        if curl -fsSL --max-time 30 https://ml4w.com/os/stable -o /tmp/ml4w-install.sh \
+           && head -1 /tmp/ml4w-install.sh | grep -q '^#!' \
+           && bash -n /tmp/ml4w-install.sh; then
+          bash /tmp/ml4w-install.sh || warn "ML4W's installer reported an error."
+        else
+          warn "Could not fetch a valid installer from ml4w.com."
+          warn "Check https://ml4w.com/os/ and install manually, or pick HyDE."
+        fi
+        rm -f /tmp/ml4w-install.sh
+      fi ;;
+    3)
+      say "${B}end-4${R} — heaviest of the three; expect a long install."
+      if yn "Hand over to end-4's installer?"; then
+        d="$HOME/dots-hyprland"
+        [[ -d $d ]] || gclone https://github.com/end-4/dots-hyprland "$d"
+        ( cd "$d" && [[ -x ./install.sh ]] && ./install.sh ) \
+          || warn "end-4's installer reported an error."
+      fi ;;
+    4)
+      say "${B}Plain Hyprland${R} — the compositor, a terminal, a launcher, portals."
+      sudo pacman -S --needed --noconfirm hyprland kitty wofi \
+        xdg-desktop-portal-hyprland hyprpaper \
+        || warn "Some packages failed to install."
+      ok "Plain Hyprland installed — configure at ~/.config/hypr/hyprland.conf" ;;
+    *) info "Skipped." ;;
+  esac
+
+  # ── Guarantee the session actually exists ────────────────────────────────
+  # The whole point is Hyprland in the SDDM session menu. Dotfile installers
+  # can fail halfway and leave no session file, so verify and repair here.
+  if [[ $hsel != 5 ]]; then
+    echo
+    if [[ -f /usr/share/wayland-sessions/hyprland.desktop ]]; then
+      ok "Hyprland session registered with SDDM"
+    else
+      warn "No Hyprland session file found — the installer above did not finish."
+      if yn "Install the hyprland package so the session at least exists?"; then
+        sudo pacman -S --needed --noconfirm hyprland xdg-desktop-portal-hyprland kitty \
+          || warn "Install failed — check pacman output above."
+      fi
+    fi
+    echo
+    say "${B}Sessions available at the login screen:${R}"
+    ls /usr/share/wayland-sessions/ 2>/dev/null | sed 's/^/    /' || true
+    echo
+    if [[ -f /usr/share/wayland-sessions/hyprland.desktop ]]; then
+      ok "Log out, click the session menu (bottom-left on most SDDM themes),"
+      ok "pick Hyprland, then log in. KDE stays available in the same menu."
+    fi
+  fi
+else
+  info "Hyprland skipped. Re-run this script later if you change your mind."
+fi
+
+printf '\n%s\n\n' "  ${CY}techheart.life${R}   ${B}TechHeart OUT!${R}"

@@ -1,0 +1,9 @@
+# build artefacts
+docs/guide.html
+*.log
+.DS_Store
+venv/
+__pycache__/
+
+# the old drafts, kept locally only
+old_install/
