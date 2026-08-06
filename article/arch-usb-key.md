@@ -38,8 +38,8 @@ Three moving parts.
 
 ```bash
 cryptsetup luksFormat --type luks2 \
-  --cipher aes-xts-plain64 --key-size 512 --pbkdf argon2id \
-  --key-file /run/keymnt/crypto_keyfile.bin /dev/nvme0n1p2
+  --cipher aes-xts-plain64 --key-size 512 --hash sha512 --pbkdf argon2id \
+  --batch-mode --key-file /run/keymnt/crypto_keyfile.bin /dev/nvme0n1p2
 ```
 
 Check it any time:
@@ -60,7 +60,7 @@ rd.luks.key=<UUID>=/crypto_keyfile.bin:LABEL=THKEY
 
 That `:LABEL=THKEY` suffix is the interesting bit. It tells systemd's cryptsetup generator to mount the filesystem labelled `THKEY` *first*, then read `/crypto_keyfile.bin` off it, then unlock. This isn't a clever hack — it's the example in systemd's own manual.
 
-Using a **label** instead of a UUID is a deliberate choice: any stick labelled `THKEY` carrying that file will boot the machine. Spare keys become a two-minute job instead of a single point of failure.
+Using a **label** instead of a UUID is a deliberate choice: any stick labelled `THKEY` carrying that file will boot the machine. Spare keys become a four-minute job instead of a single point of failure.
 
 **3. If the stick is missing, it fails closed.**
 
@@ -101,20 +101,24 @@ Keeping `@cache` outside snapshots has a second payoff: your pacman package cach
 From the official Arch ISO, booted UEFI, with networking up:
 
 ```bash
-bash <(curl -sL https://techheart.life/arch)
+curl -fsSL techheart.life/arch | bash
 ```
 
-It asks everything up front — disks, hostname, timezone, GPU, browser, desktop, hibernation, package bundles — shows you a full summary, and writes **nothing** until you type `ERASE`.
+There are no flags to learn and nothing to configure first. It asks everything up front — disks, hostname, timezone, GPU, browser, desktop, hibernation, package bundles — shows you a full summary, and writes **nothing** until you type `ERASE`.
 
 Devices are listed by serial-number ID rather than `/dev/sdX`, because those letters shuffle between boots and that's how people wipe the wrong disk. Ventoy sticks get flagged in red. Ask me how I know.
 
-After first boot, connect to the internet and run:
+You won't need to reconnect to Wi-Fi, either. Whatever you joined with `iwctl` in the live ISO gets copied into the installed system as a NetworkManager profile, so the new machine is online the moment it boots. Small thing. It's also the difference between finishing the setup and putting it off until the weekend.
+
+After first boot, run:
 
 ```bash
 techheart-postinstall
 ```
 
-That does snapshots, rollback tooling, Plymouth, GRUB theming, KDE themes, SDDM themes, generated wallpapers, and your choice of Hyprland rice — HyDE, ML4W, end-4, or plain.
+It's already in your `PATH`, and the machine nags you until you run it — a banner in every terminal you open, a message on the console login, and a window a few seconds into the desktop. All of them switch off together the moment it finishes.
+
+That step does snapshots, rollback tooling, Plymouth, GRUB theming, KDE themes, SDDM themes, generated wallpapers, and your choice of Hyprland rice — HyDE, ML4W, end-4, or plain. It asks for your password exactly **once**, at the top, and reuses it. Browsers you picked during the install are already queued, so it doesn't ask you twice.
 
 ---
 
@@ -125,6 +129,8 @@ That does snapshots, rollback tooling, Plymouth, GRUB theming, KDE themes, SDDM 
 - **Checks the unlock chain actually landed in the initramfs.** A missing `ext4` module looks exactly like a wrong key — and the check accounts for drivers built into the kernel rather than shipped as modules, which is a false-failure I shipped once and had to go back and fix.
 - **Writes a recovery card to the stick's second partition**, readable from any machine without decrypting anything, containing your real UUIDs and the exact commands to chroot in.
 - **Leaves everything mounted when it fails**, and tells you the cleanup commands.
+- **Actually applies the themes it installs.** This one I got wrong first: the post-install used to install a pile of theme packages and then print "now go and enable these in System Settings", which looks identical to a script that did nothing. It now generates the Plasma colour scheme itself and applies the lot — colours, icons, cursors, widget style, GTK — then prints what it *actually* set, not what it installed.
+- **Builds the wallpapers as Plasma wallpaper packages**, because loose PNGs dropped in `/usr/share/wallpapers` never show up in KDE's picker. That's why the first version's wallpapers were invisible.
 
 ---
 
@@ -134,15 +140,15 @@ That does snapshots, rollback tooling, Plymouth, GRUB theming, KDE themes, SDDM 
 
 **The keyfile is plaintext on the stick.** Someone who steals the laptop *and* the stick has everything. Keep them apart. This protects against disk theft, resale, RMA, and laptop-alone seizure — not against losing the bag with both in it.
 
-**x86_64 only.** Official Arch is x86_64. The installer detects your architecture and refuses to run on anything else unless you explicitly override, because half-supporting an untested architecture on a script that wipes disks is worse than declining.
+**x86_64 only.** Official Arch is x86_64. The installer detects your architecture; on aarch64 it explains what will differ and makes you type `CONTINUE` before it will go on, because half-supporting an untested architecture on a script that wipes disks is worse than declining. Anything else, it refuses outright.
 
 ---
 
 ## Get it
 
-- Installer + post-install: **[github.com/paulie420/techheart-arch](https://github.com/paulie420/techheart-arch)**
-- One-liner: `bash <(curl -sL https://techheart.life/arch)`
-- Full build reference: [techheart.life/arch/guide](https://techheart.life/arch/guide)
+- Installer + post-install: **[github.com/Paulie420/2027-arch_with_sauce](https://github.com/Paulie420/2027-arch_with_sauce)**
+- One-liner: `curl -fsSL techheart.life/arch | bash`
+- The owner's manual (PDF): [techheart.life/arch/guide](https://techheart.life/arch/guide)
 
 Read the script before you run it. It's commented throughout and it wipes two disks — you should want to know what it does. I'd say that about anyone's install script, including mine.
 
