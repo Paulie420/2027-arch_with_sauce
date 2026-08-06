@@ -500,47 +500,241 @@ if yn "Install the DedSec GRUB theme?"; then
     info "'hackerden' is closest to the TechHeart palette."
     ( cd "$tmp/ded" && sudo python3 dedsec-theme.py --install )
     rm -rf "$tmp"
-    grep -q '^GRUB_THEME' /etc/default/grub && ok "GRUB_THEME set" || warn "GRUB_THEME not set."
+    # Verify the theme all the way through rather than just checking that a
+    # GRUB_THEME line exists. A line pointing at a directory that is not there,
+    # or a grub.cfg that was never regenerated, both leave you booting the
+    # default GRUB while the script claims success.
+    gtheme=$(grep -m1 '^GRUB_THEME=' /etc/default/grub 2>/dev/null | cut -d= -f2- | tr -d '"'"'"'')
+    if [[ -z $gtheme ]]; then
+      warn "GRUB_THEME not set in /etc/default/grub — the installer left the default theme."
+    elif [[ ! -f $gtheme ]]; then
+      warn "GRUB_THEME points at ${gtheme}, which does not exist."
+      warn "Re-run the DedSec installer, or comment the line out in /etc/default/grub."
+    else
+      ok "GRUB theme installed: ${gtheme}"
+      # grub-mkconfig is what copies the theme path into grub.cfg. DedSec's
+      # installer usually runs it, but not on every code path.
+      if ! sudo grep -q "$gtheme" /boot/grub/grub.cfg 2>/dev/null; then
+        info "grub.cfg does not reference it yet — regenerating."
+        sudo grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
+      fi
+      sudo grep -q "$gtheme" /boot/grub/grub.cfg 2>/dev/null \
+        && ok "GRUB theme active in grub.cfg" \
+        || warn "grub.cfg still does not reference the theme."
+    fi
     cnt=$(sudo grep -c menuentry /boot/grub/grub-btrfs.cfg 2>/dev/null || echo 0)
     [[ $cnt -gt 0 ]] && ok "Snapshot entries survived: $cnt"
   fi
 fi
 
 # ──────────────────────────────────────────────────────────── 7. kde themes ──
+# The v3.0 version of this step installed packages and then told the user to
+# go and apply them by hand — so nothing visibly changed and it looked broken.
+# Worse, almost every package it installed was a GTK theme, which does not
+# touch Plasma at all. There was, genuinely, nothing to apply.
+#
+# This version does two things differently:
+#
+#   1. The Plasma COLOUR SCHEME is generated here rather than installed. A
+#      .colors file is just an INI file of RGB triples, so writing one costs
+#      nothing, cannot 404, matches the generated wallpapers exactly, and
+#      does not depend on an AUR package surviving the next Plasma release.
+#   2. Everything is then APPLIED, with plasma-apply-* and kwriteconfig6.
+#
+# AUR extras (Kvantum skins, cursors, icons) are still installed when they
+# exist, but nothing depends on them succeeding.
 THEME_ACCENT_HEX="#89b4fa"; THEME_BG_HEX="#1e1e2e"; THEME_NAME="catppuccin"
+
+# Find the first directory matching a glob under the icon/theme search paths.
+# Detection over hardcoding: upstream renames these constantly, and a guessed
+# name is what made the SDDM step fail silently for a whole release.
+find_theme_dir() { # find_theme_dir <parent> <glob> [<glob>…]
+  local parent=$1; shift
+  local base g d
+  for base in "$HOME/.local/share/$parent" "/usr/share/$parent"; do
+    [[ -d $base ]] || continue
+    for g in "$@"; do
+      for d in "$base"/$g; do
+        [[ -d $d ]] && { basename "$d"; return 0; }
+      done
+    done
+  done
+  return 1
+}
+
+hex2rgb() { printf '%d,%d,%d' "0x${1:1:2}" "0x${1:3:2}" "0x${1:5:2}"; }
+
 if pacman -Qq plasma-desktop >/dev/null 2>&1 && yn "Theme KDE Plasma?"; then
   step "7. KDE THEME"
   say "   ${B}1${R})  Catppuccin Mocha   ${DIM}soft pastel dark · the TechHeart default${R}"
-  say "   ${B}2${R})  Nordic             ${DIM}cool blue-grey, very popular${R}"
+  say "   ${B}2${R})  Nord               ${DIM}cool blue-grey, very popular${R}"
   say "   ${B}3${R})  Dracula            ${DIM}high-contrast purple/green${R}"
   say "   ${B}4${R})  Tokyo Night        ${DIM}deep navy, neon accents${R}"
   say "   ${B}5${R})  Gruvbox Dark       ${DIM}warm retro amber${R}"
   echo
-  info "These install the widget/icon/cursor themes. KDE's own"
-  info "System Settings > Colors & Themes > Get New Global Themes has"
-  info "hundreds more if none of these fit."
+  info "The colour scheme is generated and applied here — you should see the"
+  info "desktop change while this runs. Icons, cursors, the Qt widget style"
+  info "and GTK apps are set to match."
   echo
   tsel=""
   ask_v tsel "Choose 1-5" "1"
 
-  sudo pacman -S --needed --noconfirm papirus-icon-theme kvantum || true
+  # bg | surface | surface2 | text | dim text | accent | good | bad | warn
   case $tsel in
-    2) THEME_NAME="nordic";     THEME_ACCENT_HEX="#88c0d0"; THEME_BG_HEX="#2e3440"
-       "$AUR" -S --needed --noconfirm nordic-theme nordzy-cursors || warn "Some Nordic packages failed." ;;
-    3) THEME_NAME="dracula";    THEME_ACCENT_HEX="#bd93f9"; THEME_BG_HEX="#282a36"
-       "$AUR" -S --needed --noconfirm dracula-gtk-theme dracula-icons-git || warn "Some Dracula packages failed." ;;
-    4) THEME_NAME="tokyonight"; THEME_ACCENT_HEX="#7aa2f7"; THEME_BG_HEX="#1a1b26"
-       "$AUR" -S --needed --noconfirm tokyonight-gtk-theme-git || warn "Some Tokyo Night packages failed." ;;
-    5) THEME_NAME="gruvbox";    THEME_ACCENT_HEX="#fabd2f"; THEME_BG_HEX="#282828"
-       "$AUR" -S --needed --noconfirm gruvbox-plus-icon-theme gtk-theme-gruvbox || warn "Some Gruvbox packages failed." ;;
-    *) THEME_NAME="catppuccin"; THEME_ACCENT_HEX="#89b4fa"; THEME_BG_HEX="#1e1e2e"
-       "$AUR" -S --needed --noconfirm catppuccin-gtk-theme-mocha catppuccin-cursors-mocha \
-                                    kvantum-theme-catppuccin-git || warn "Some Catppuccin packages failed." ;;
+    2) THEME_NAME="nord";       THEME_PRETTY="Nord"
+       T_BG="#2e3440"; T_S1="#3b4252"; T_S2="#434c5e"; T_FG="#eceff4"; T_DIM="#d8dee9"
+       T_AC="#88c0d0"; T_OK="#a3be8c"; T_NO="#bf616a"; T_WARN="#ebcb8b" ;;
+    3) THEME_NAME="dracula";    THEME_PRETTY="Dracula"
+       T_BG="#282a36"; T_S1="#343746"; T_S2="#44475a"; T_FG="#f8f8f2"; T_DIM="#bdc0cf"
+       T_AC="#bd93f9"; T_OK="#50fa7b"; T_NO="#ff5555"; T_WARN="#f1fa8c" ;;
+    4) THEME_NAME="tokyonight"; THEME_PRETTY="Tokyo Night"
+       T_BG="#1a1b26"; T_S1="#24283b"; T_S2="#292e42"; T_FG="#c0caf5"; T_DIM="#a9b1d6"
+       T_AC="#7aa2f7"; T_OK="#9ece6a"; T_NO="#f7768e"; T_WARN="#e0af68" ;;
+    5) THEME_NAME="gruvbox";    THEME_PRETTY="Gruvbox Dark"
+       T_BG="#282828"; T_S1="#3c3836"; T_S2="#504945"; T_FG="#ebdbb2"; T_DIM="#bdae93"
+       T_AC="#fabd2f"; T_OK="#b8bb26"; T_NO="#fb4934"; T_WARN="#fe8019" ;;
+    *) THEME_NAME="catppuccin"; THEME_PRETTY="Catppuccin Mocha"
+       T_BG="#1e1e2e"; T_S1="#313244"; T_S2="#45475a"; T_FG="#cdd6f4"; T_DIM="#a6adc8"
+       T_AC="#89b4fa"; T_OK="#a6e3a1"; T_NO="#f38ba8"; T_WARN="#f9e2af" ;;
+  esac
+  # The wallpaper step reads these two.
+  THEME_ACCENT_HEX="$T_AC"; THEME_BG_HEX="$T_BG"
+
+  # ── the colour scheme ────────────────────────────────────────────────
+  SCHEME="TechHeart-${THEME_PRETTY// /}"
+  mkdir -p "$HOME/.local/share/color-schemes"
+  {
+    printf '[General]\nColorScheme=%s\nName=%s\nshadeSortColumn=true\n\n' "$SCHEME" "TechHeart ${THEME_PRETTY}"
+    for grp in Window View Button Selection Tooltip Complementary Header; do
+      case $grp in
+        View)        bg=$T_BG; fg=$T_FG ;;
+        Button)      bg=$T_S1; fg=$T_FG ;;
+        Selection)   bg=$T_AC; fg=$T_BG ;;
+        Tooltip)     bg=$T_S1; fg=$T_FG ;;
+        Complementary) bg=$T_BG; fg=$T_FG ;;
+        Header)      bg=$T_S1; fg=$T_FG ;;
+        *)           bg=$T_S1; fg=$T_FG ;;
+      esac
+      printf '[Colors:%s]\n' "$grp"
+      printf 'BackgroundNormal=%s\n'     "$(hex2rgb "$bg")"
+      printf 'BackgroundAlternate=%s\n'  "$(hex2rgb "$T_S2")"
+      printf 'ForegroundNormal=%s\n'     "$(hex2rgb "$fg")"
+      printf 'ForegroundInactive=%s\n'   "$(hex2rgb "$T_DIM")"
+      printf 'ForegroundActive=%s\n'     "$(hex2rgb "$T_AC")"
+      printf 'ForegroundLink=%s\n'       "$(hex2rgb "$T_AC")"
+      printf 'ForegroundVisited=%s\n'    "$(hex2rgb "$T_S2")"
+      printf 'ForegroundNegative=%s\n'   "$(hex2rgb "$T_NO")"
+      printf 'ForegroundNeutral=%s\n'    "$(hex2rgb "$T_WARN")"
+      printf 'ForegroundPositive=%s\n'   "$(hex2rgb "$T_OK")"
+      printf 'DecorationFocus=%s\n'      "$(hex2rgb "$T_AC")"
+      printf 'DecorationHover=%s\n\n'    "$(hex2rgb "$T_AC")"
+    done
+    printf '[WM]\n'
+    printf 'activeBackground=%s\n'   "$(hex2rgb "$T_S1")"
+    printf 'activeForeground=%s\n'   "$(hex2rgb "$T_FG")"
+    printf 'inactiveBackground=%s\n' "$(hex2rgb "$T_BG")"
+    printf 'inactiveForeground=%s\n' "$(hex2rgb "$T_DIM")"
+    printf 'frame=%s\n'              "$(hex2rgb "$T_AC")"
+    printf 'inactiveFrame=%s\n'      "$(hex2rgb "$T_S2")"
+  } > "$HOME/.local/share/color-schemes/${SCHEME}.colors"
+  ok "Colour scheme generated: ${SCHEME}"
+
+  # ── supporting packages (best effort, nothing depends on these) ──────
+  sudo pacman -S --needed --noconfirm papirus-icon-theme kvantum || true
+  case $THEME_NAME in
+    nord)       "$AUR" -S --needed --noconfirm nordic-theme nordzy-cursors            || warn "Some Nord extras failed — the colour scheme still applies." ;;
+    dracula)    "$AUR" -S --needed --noconfirm dracula-gtk-theme dracula-icons-git    || warn "Some Dracula extras failed — the colour scheme still applies." ;;
+    tokyonight) "$AUR" -S --needed --noconfirm tokyonight-gtk-theme-git               || warn "Some Tokyo Night extras failed — the colour scheme still applies." ;;
+    # gtk-theme-gruvbox does not exist in the AUR; it was in v3.0 and always
+    # failed. gruvbox-material-gtk-theme-git is the real package.
+    gruvbox)    "$AUR" -S --needed --noconfirm gruvbox-plus-icon-theme \
+                                               kvantum-theme-gruvbox-git \
+                                               gruvbox-material-gtk-theme-git        || warn "Some Gruvbox extras failed — the colour scheme still applies." ;;
+    *)          "$AUR" -S --needed --noconfirm catppuccin-gtk-theme-mocha \
+                                               catppuccin-cursors-mocha \
+                                               kvantum-theme-catppuccin-git          || warn "Some Catppuccin extras failed — the colour scheme still applies." ;;
   esac
   "$AUR" -S --needed --noconfirm ttf-jetbrains-mono-nerd >/dev/null 2>&1 || true
-  ok "Theme packages installed: ${THEME_NAME}"
-  info "Apply in System Settings > Colors & Themes, then set Kvantum"
-  info "as the application style under Appearance > Application Style."
+
+  # ── apply it ─────────────────────────────────────────────────────────
+  step "7a. APPLYING THE THEME"
+  IN_PLASMA=0
+  pgrep -x plasmashell >/dev/null 2>&1 && IN_PLASMA=1
+  (( IN_PLASMA )) || info "Plasma is not running — settings are written now and take effect at next login."
+
+  if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+    plasma-apply-colorscheme "$SCHEME" >/dev/null 2>&1 \
+      && ok "Colour scheme applied" \
+      || warn "plasma-apply-colorscheme refused ${SCHEME} — pick it in System Settings > Colors."
+  else
+    warn "plasma-apply-colorscheme not found (plasma-workspace missing?)."
+  fi
+
+  # Icons. Per-theme where a matching set got installed, Papirus otherwise.
+  ICONS=""
+  case $THEME_NAME in
+    gruvbox) ICONS=$(find_theme_dir icons 'Gruvbox-Plus-Dark' 'Gruvbox*' || true) ;;
+    dracula) ICONS=$(find_theme_dir icons 'Dracula' 'dracula*'           || true) ;;
+  esac
+  [[ -z $ICONS ]] && ICONS=$(find_theme_dir icons 'Papirus-Dark' 'Papirus' || true)
+  if [[ -n $ICONS ]]; then
+    kwriteconfig6 --file kdeglobals --group Icons --key Theme "$ICONS" 2>/dev/null || true
+    # plasma-changeicons is what actually makes running apps pick it up.
+    for pc in /usr/lib/plasma-changeicons /usr/lib/plasma/plasma-changeicons; do
+      [[ -x $pc ]] && { "$pc" "$ICONS" >/dev/null 2>&1 || true; break; }
+    done
+    ok "Icon theme: ${ICONS}"
+  else
+    warn "No icon theme found to apply."
+  fi
+
+  # Cursors.
+  CURS=$(find_theme_dir icons 'catppuccin-mocha*cursors' 'Nordzy-cursors' 'Dracula-cursors' \
+                              'Gruvbox*cursor*' 'breeze_cursors' || true)
+  if [[ -n $CURS ]] && command -v plasma-apply-cursortheme >/dev/null 2>&1; then
+    plasma-apply-cursortheme "$CURS" >/dev/null 2>&1 \
+      && ok "Cursor theme: ${CURS}" \
+      || info "Cursor theme ${CURS} could not be applied live; set at next login."
+    kwriteconfig6 --file kcminputrc --group Mouse --key cursorTheme "$CURS" 2>/dev/null || true
+  fi
+
+  # Qt widget style: Kvantum, with a matching skin if one was installed.
+  if command -v kvantummanager >/dev/null 2>&1; then
+    KV=""
+    case $THEME_NAME in
+      gruvbox)    KV=$(find_theme_dir Kvantum 'Gruvbox*' || true) ;;
+      catppuccin) KV=$(find_theme_dir Kvantum 'Catppuccin*' || true) ;;
+    esac
+    if [[ -n $KV ]]; then
+      kvantummanager --set "$KV" >/dev/null 2>&1 || true
+      kwriteconfig6 --file kdeglobals --group KDE --key widgetStyle kvantum 2>/dev/null || true
+      ok "Application style: Kvantum (${KV})"
+    else
+      # No matching skin: leave Breeze rather than switch to a Kvantum with
+      # no theme behind it, which looks worse than doing nothing.
+      info "No matching Kvantum skin — keeping the Breeze widget style."
+    fi
+  fi
+
+  # GTK apps, so Firefox and friends are not a white rectangle on a dark desktop.
+  GTKT=$(find_theme_dir themes 'Catppuccin-Mocha*' 'Nordic*' 'Dracula*' 'Tokyonight*' \
+                               'Gruvbox*' 'Breeze-Dark' || true)
+  if [[ -n $GTKT ]]; then
+    for gv in 3.0 4.0; do
+      mkdir -p "$HOME/.config/gtk-$gv"
+      cat > "$HOME/.config/gtk-$gv/settings.ini" <<GTKINI
+[Settings]
+gtk-theme-name=${GTKT}
+gtk-icon-theme-name=${ICONS:-Papirus-Dark}
+gtk-application-prefer-dark-theme=1
+GTKINI
+    done
+    ok "GTK theme: ${GTKT}"
+  fi
+
+  echo
+  info "Nothing here is permanent — System Settings > Colors & Themes"
+  info "overrides all of it, and 'Get New Global Themes' has hundreds more."
 fi
 
 # ────────────────────────────────────────────────────────────── 7b. sddm theme ──
@@ -702,6 +896,25 @@ META
 
       if (( pkgd )); then
         ok "${pkgd} wallpaper(s) added to KDE's picker"
+
+        # …and actually SET one. Adding them to the picker and then leaving the
+        # stock Breeze wallpaper on screen is exactly the "it installed but
+        # nothing changed" problem this whole pass is about. The swirl is the
+        # nicest of the four; fall back to whichever package exists.
+        WPSET="$KDEWP/TechHeart-${THEME_NAME}-swirl"
+        [[ -d $WPSET ]] || WPSET=$(find "$KDEWP" -maxdepth 1 -name 'TechHeart-*' -type d | head -1)
+        if [[ -n $WPSET && -d $WPSET ]] && command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
+          if plasma-apply-wallpaperimage "$WPSET" >/dev/null 2>&1; then
+            ok "Wallpaper set: $(basename "$WPSET")"
+          else
+            # Non-fatal, and expected when the post-install is run from a TTY
+            # rather than inside the Plasma session — there is no live desktop
+            # to talk to. The package is in the picker either way.
+            info "Could not set it live (no running Plasma session?) —"
+            info "pick it from the wallpaper list instead."
+          fi
+        fi
+
         info "Right-click the desktop > Configure Desktop and Wallpaper —"
         info "they are in the list under the name 'TechHeart …'."
         info "Plain PNGs are also in ${WPDIR} for anything else that wants a file."
@@ -759,20 +972,68 @@ fi
 for u in grub-btrfsd snapper-timeline.timer firewalld; do
   systemctl is-enabled "$u" >/dev/null 2>&1 && ok "$u enabled" || warn "$u not enabled"
 done
+
+# ── theming ────────────────────────────────────────────────────────────────
+# Every one of these is something that used to install fine and then quietly
+# not apply, which looked identical to "the script did nothing". Checking the
+# APPLIED state — not the installed package — is the whole point.
+printf '\n'
+cs=$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || true)
+[[ -n $cs ]] && ok "Plasma colour scheme: ${cs}" || info "Plasma colour scheme: default (Breeze)"
+
+ic=$(kreadconfig6 --file kdeglobals --group Icons --key Theme 2>/dev/null || true)
+[[ -n $ic ]] && ok "Icon theme: ${ic}" || info "Icon theme: default"
+
+if [[ -f /etc/sddm.conf.d/10-theme.conf ]]; then
+  st=$(sed -n 's/^Current=//p' /etc/sddm.conf.d/10-theme.conf | head -1)
+  if [[ -n $st && -f /usr/share/sddm/themes/$st/Main.qml ]]; then
+    ok "SDDM theme: ${st}"
+  else
+    warn "SDDM theme '${st:-?}' is configured but incomplete — login screen may be blank."
+    warn "Undo with:  sudo rm /etc/sddm.conf.d/10-theme.conf"
+  fi
+else
+  info "SDDM theme: Breeze (default)"
+fi
+
+pl=$(plymouth-set-default-theme 2>/dev/null || true)
+[[ -n $pl ]] && ok "Plymouth theme: ${pl}" || info "Plymouth theme: none set"
+
+wpc=$(find "$HOME/.local/share/wallpapers" -maxdepth 1 -name 'TechHeart-*' -type d 2>/dev/null | wc -l | tr -d ' ')
+[[ ${wpc:-0} -gt 0 ]] && ok "Wallpapers in KDE's picker: ${wpc}" || info "No TechHeart wallpapers generated"
+printf '\n'
+
 ls /usr/share/wayland-sessions/ 2>/dev/null || true
 
 archive_log
 
 # ── switch off the first-boot nagging ───────────────────────────────────────
-# The installer left three reminders (motd, a shell banner, a desktop popup).
-# All three check for this one marker, so writing it retires all three.
+# The installer left reminders in five places (motd, /etc/zsh/zshrc,
+# /etc/bash.bashrc, /etc/profile.d, and an autostart entry). Every one of
+# them tests for this marker, so writing it retires the lot.
 sudo mkdir -p /etc/techheart
 printf 'completed=%s\nversion=%s\nuser=%s\n' \
-  "$(date -u +%FT%TZ)" "$VERSION" "$USER" | sudo tee /etc/techheart/postinstall-done >/dev/null
+  "$(date -u +%FT%TZ)" "$VERSION" "$(id -un)" | sudo tee /etc/techheart/postinstall-done >/dev/null
+
 if [[ -f /etc/techheart/postinstall-done ]]; then
+  # Marker alone is enough, but leaving a dead autostart entry to fire and
+  # exit at every single login for the life of the machine is untidy.
+  sudo rm -f /etc/xdg/autostart/techheart-firstrun.desktop
   ok "First-boot reminders switched off"
+  # Verify rather than assume: this is the last thing standing between the
+  # user and being nagged forever by a system that is actually finished.
+  # The banner gates on `case $- in *i*)`, so it must be sourced from a REAL
+  # interactive shell to be tested at all. `bash -c` is non-interactive and
+  # would silently pass no matter how broken the banner was.
+  if [[ -r /etc/techheart/firstrun-banner.sh ]] &&
+     bash -ic '. /etc/techheart/firstrun-banner.sh' 2>/dev/null | grep -q 'NOT FINISHED'; then
+    warn "The shell banner still prints — check /etc/techheart/postinstall-done."
+  else
+    ok "Shell banner confirmed silent"
+  fi
 else
   warn "Could not write the completion marker — the reminders will keep showing."
+  warn "Fix it with:  sudo touch /etc/techheart/postinstall-done"
 fi
 
 cat <<FIN

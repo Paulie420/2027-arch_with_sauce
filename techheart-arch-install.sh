@@ -1371,13 +1371,26 @@ LAUNCH
   fi
 
   # ── first-boot reminders ──────────────────────────────────────────────
-  # Three of them, because the one place people miss a message is the one
-  # place they happen to be looking. A single marker file switches all
-  # three off at once, and the post-install script writes it when it ends.
+  # The job: a user who just booted a fresh install must find out, without
+  # hunting, that `techheart-postinstall` exists and needs running.
   #
-  #   1. /etc/motd            — a console login (Ctrl-Alt-F2, or minimal)
-  #   2. /etc/profile.d/…     — every interactive shell, including Konsole
-  #   3. /etc/xdg/autostart/… — a real popup, a few seconds into the desktop
+  # The v3.0 attempt failed in the field and it is worth writing down why:
+  # it put the banner in /etc/profile.d, which is sourced by LOGIN shells
+  # only. Konsole opens a non-login shell, and this user's shell is zsh,
+  # which never reads /etc/profile.d anyway. The banner could not have
+  # appeared. The popup, meanwhile, depended on kdialog and failed silently.
+  #
+  # So: write to the files terminals ACTUALLY read, and make the desktop
+  # reminder a real terminal window rather than a dialog that can be
+  # dismissed into nothing.
+  #
+  #   1. /etc/motd                     console / TTY login
+  #   2. /etc/zsh/zshrc                every interactive zsh  (the user shell)
+  #   3. /etc/bash.bashrc              every interactive bash
+  #   4. /etc/profile.d/               login shells, belt and braces
+  #   5. /etc/xdg/autostart/           opens a terminal on the desktop
+  #
+  # All five read one marker file, so the post-install retires the lot.
   mkdir -p /mnt/etc/techheart
 
   cat > /mnt/etc/motd <<MOTD
@@ -1389,94 +1402,192 @@ LAUNCH
 
 MOTD
 
-  cat > /mnt/etc/profile.d/techheart-firstrun.sh <<'PROF'
-# TechHeart: nag until the post-install has been run once. Deletes nothing
-# and changes nothing — it only prints, and only for interactive shells.
-[ -n "${PS1-}" ] || return 0
-[ -f /etc/techheart/postinstall-done ] && return 0
-[ -x /usr/local/bin/techheart-postinstall ] || return 0
-printf '\n'
-printf '\033[38;2;251;146;60m  ╔════════════════════════════════════════════════════════════╗\033[0m\n'
-_th_row() { printf '\033[38;2;251;146;60m  ║\033[0m%-60s\033[38;2;251;146;60m║\033[0m\n' "$1"; }
-_th_row ""
-printf '\033[38;2;251;146;60m  ║\033[0m  \033[1m%-58s\033[0m\033[38;2;251;146;60m║\033[0m\n' "YOUR INSTALL IS NOT FINISHED YET"
-_th_row ""
-_th_row "  Connect to the internet, then run:"
-printf '\033[38;2;251;146;60m  ║\033[0m      \033[1;38;2;74;222;128m%-54s\033[0m\033[38;2;251;146;60m║\033[0m\n' "techheart-postinstall"
-_th_row ""
-_th_row "  Snapshots in the GRUB menu, rollback, themes, Hyprland."
-_th_row ""
-printf '\033[38;2;251;146;60m  ╚════════════════════════════════════════════════════════════╝\033[0m\n'
-printf '\n'
-unset -f _th_row
-PROF
+  # One implementation, sourced from several places. Deliberately plain
+  # POSIX printf so bash and zsh both run it identically — no arrays, no
+  # `local`, no bashisms, and no function left defined in the user's shell.
+  cat > /mnt/etc/techheart/firstrun-banner.sh <<'BANNER'
+# TechHeart first-run banner. Prints, and does nothing else. Sourced by
+# /etc/zsh/zshrc, /etc/bash.bashrc and /etc/profile.d/.
+# Interactivity is tested with $- , not $PS1. $PS1 is not reliably present
+# in a non-login bash even when it IS interactive, which made an earlier
+# version of this banner print in zsh and stay silent in bash.
+case $- in *i*)
+if [ ! -f /etc/techheart/postinstall-done ] &&
+   [ -x /usr/local/bin/techheart-postinstall ]; then
+  printf '\n'
+  printf '\033[38;2;251;146;60m  ╔════════════════════════════════════════════════════════════╗\033[0m\n'
+  printf '\033[38;2;251;146;60m  ║\033[0m%-60s\033[38;2;251;146;60m║\033[0m\n' ""
+  printf '\033[38;2;251;146;60m  ║\033[0m  \033[1m%-58s\033[0m\033[38;2;251;146;60m║\033[0m\n' "YOUR INSTALL IS NOT FINISHED YET"
+  printf '\033[38;2;251;146;60m  ║\033[0m%-60s\033[38;2;251;146;60m║\033[0m\n' ""
+  printf '\033[38;2;251;146;60m  ║\033[0m%-60s\033[38;2;251;146;60m║\033[0m\n' "  Connect to the internet, then run:"
+  printf '\033[38;2;251;146;60m  ║\033[0m      \033[1;38;2;74;222;128m%-54s\033[0m\033[38;2;251;146;60m║\033[0m\n' "techheart-postinstall"
+  printf '\033[38;2;251;146;60m  ║\033[0m%-60s\033[38;2;251;146;60m║\033[0m\n' ""
+  printf '\033[38;2;251;146;60m  ║\033[0m%-60s\033[38;2;251;146;60m║\033[0m\n' "  Snapshots in the GRUB menu, rollback, themes, Hyprland."
+  printf '\033[38;2;251;146;60m  ║\033[0m%-60s\033[38;2;251;146;60m║\033[0m\n' ""
+  printf '\033[38;2;251;146;60m  ╚════════════════════════════════════════════════════════════╝\033[0m\n'
+  printf '\n'
+fi
+;; esac
+BANNER
+  chmod 644 /mnt/etc/techheart/firstrun-banner.sh
+
+  # zsh reads /etc/zsh/zshrc for every INTERACTIVE shell, login or not.
+  # That is the one that makes Konsole show the banner.
+  mkdir -p /mnt/etc/zsh
+  printf '\n# TechHeart first-run reminder\n[ -r /etc/techheart/firstrun-banner.sh ] && . /etc/techheart/firstrun-banner.sh\n' \
+    >> /mnt/etc/zsh/zshrc
+
+  # Same for bash. Appending to a packaged file means a .pacnew on the next
+  # bash upgrade; that is a one-line merge and worth it for a reminder that
+  # actually appears.
+  printf '\n# TechHeart first-run reminder\n[ -r /etc/techheart/firstrun-banner.sh ] && . /etc/techheart/firstrun-banner.sh\n' \
+    >> /mnt/etc/bash.bashrc
+
+  printf '[ -r /etc/techheart/firstrun-banner.sh ] && . /etc/techheart/firstrun-banner.sh\n' \
+    > /mnt/etc/profile.d/techheart-firstrun.sh
   chmod 644 /mnt/etc/profile.d/techheart-firstrun.sh
 
-  cat > /mnt/usr/local/bin/techheart-firstrun-notify <<'NOTIFY'
+  # ── the desktop-side reminder ─────────────────────────────────────────
+  # A terminal window that opens by itself. No notification daemon, no
+  # kdialog, nothing that can be dismissed into silence.
+  cat > /mnt/usr/local/bin/techheart-firstrun <<'FIRSTRUN'
 #!/usr/bin/env bash
-# Desktop-side reminder to run the post-install. Offers to open it in a
-# terminal there and then. Silent and instant once the marker exists.
+# The welcome screen shown in a terminal on first desktop login.
+# Explains what is left to do and offers to do it now.
 set -uo pipefail
+
 [[ -f /etc/techheart/postinstall-done ]] && exit 0
 [[ -x /usr/local/bin/techheart-postinstall ]] || exit 0
 
-# Let the panel, the tray and the network actually come up first, otherwise
-# the dialog lands behind the splash and the user never sees it.
-sleep 12
+C=$'\e[38;2;34;211;238m'; O=$'\e[38;2;251;146;60m'
+G=$'\e[38;2;74;222;128m'; Y=$'\e[38;2;250;204;21m'
+D=$'\e[2m'; B=$'\e[1m'; R=$'\e[0m'
 
-TITLE="TechHeart Arch — one step left"
-BODY="Your install is not finished yet.
+clear 2>/dev/null || true
+cat <<BANNER
 
-The post-install sets up snapshots in the GRUB menu, one-command rollback,
-the boot splash, GRUB and login themes, and Hyprland.
+${C}  ████████╗███████╗ ██████╗██╗  ██╗██╗  ██╗███████╗ █████╗ ██████╗ ████████╗
+  ╚══██╔══╝██╔════╝██╔════╝██║  ██║██║  ██║██╔════╝██╔══██╗██╔══██╗╚══██╔══╝
+     ██║   █████╗  ██║     ███████║███████║█████╗  ███████║██████╔╝   ██║
+     ██║   ███████╗╚██████╗██║  ██║██║  ██║███████╗██║  ██║██║  ██║   ██║
+     ╚═╝   ╚══════╝ ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝${R}
 
-You need to be online first (the network icon in the system tray).
+  ${G}${B}Welcome to your new Arch install.${R}
 
-Open a terminal and run it now?"
+  ${Y}${B}One step left.${R} The installer built the system. A second script
+  finishes it off:
 
-term() {
-  local t
-  for t in konsole kitty alacritty foot wezterm gnome-terminal xterm; do
-    command -v "$t" >/dev/null 2>&1 && { printf '%s' "$t"; return 0; }
-  done
-  return 1
-}
+    · Btrfs snapshots, bootable from the GRUB menu
+    · one-command rollback, plus a GUI for it
+    · the boot splash, the GRUB theme, the login screen theme
+    · desktop theming and wallpapers
+    · Hyprland, if you asked for it
+    · any browsers you picked that had to be built from the AUR
 
-launch() {
-  local t; t=$(term) || return 1
+  ${D}Without it you have KDE and no safety net.${R}
+
+BANNER
+
+if ping -c1 -W3 archlinux.org >/dev/null 2>&1; then
+  printf '  %s✔%s You are online.\n\n' "$G" "$R"
+  ONLINE=1
+else
+  printf '  %s▲  You are not online yet.%s\n' "$Y" "$R"
+  printf '  %sThe post-install downloads packages, so connect first:%s\n' "$D" "$R"
+  printf '  %sclick the network icon in the system tray, or run: nmtui%s\n\n' "$D" "$R"
+  ONLINE=0
+fi
+
+printf '  Run it now?  %s[Y/n]%s ' "$D" "$R"
+read -r ans
+ans=${ans:-Y}
+
+if [[ $ans =~ ^[Yy] ]]; then
+  if (( ! ONLINE )); then
+    printf '\n  %sStill offline — it will stop and tell you so. Connect first.%s\n' "$Y" "$R"
+  fi
+  printf '\n'
+  techheart-postinstall
+else
+  cat <<LATER
+
+  ${D}No problem.${R} When you are ready, open a terminal and run:
+
+      ${G}${B}techheart-postinstall${R}
+
+  ${D}This reminder will keep appearing until you have run it once.${R}
+  ${D}The full guide is on your desktop: TechHeart-Arch-Guide.pdf${R}
+
+LATER
+fi
+
+printf '  %sPress Enter to close this window…%s ' "$D" "$R"
+read -r _
+FIRSTRUN
+  chmod 0755 /mnt/usr/local/bin/techheart-firstrun
+
+  cat > /mnt/usr/local/bin/techheart-firstrun-launch <<'LAUNCHER'
+#!/usr/bin/env bash
+# Opens techheart-firstrun in whatever terminal this machine has.
+# Logs what it did, because a first-boot reminder that fails silently is
+# worse than none at all — that is exactly how v3.0 went wrong.
+set -uo pipefail
+
+LOGF="${XDG_CACHE_HOME:-$HOME/.cache}/techheart-firstrun.log"
+mkdir -p "$(dirname "$LOGF")" 2>/dev/null || true
+log() { printf '%s  %s\n' "$(date -u +%FT%TZ)" "$*" >> "$LOGF" 2>/dev/null || true; }
+
+[[ -f /etc/techheart/postinstall-done ]] && { log "marker present, nothing to do"; exit 0; }
+[[ -x /usr/local/bin/techheart-firstrun ]] || { log "firstrun script missing"; exit 0; }
+
+# Let the panel and the tray settle, or the window opens behind the splash.
+sleep 10
+
+for t in konsole kitty alacritty foot wezterm gnome-terminal xfce4-terminal xterm; do
+  command -v "$t" >/dev/null 2>&1 || continue
+  log "opening in $t"
   case $t in
-    konsole|xterm) "$t" -e bash -ic 'techheart-postinstall; echo; read -rp "Press Enter to close…"' & ;;
-    gnome-terminal) "$t" -- bash -ic 'techheart-postinstall; echo; read -rp "Press Enter to close…"' & ;;
-    *)             "$t" -e bash -ic 'techheart-postinstall; echo; read -rp "Press Enter to close…"' & ;;
+    gnome-terminal) exec "$t" -- /usr/local/bin/techheart-firstrun ;;
+    *)              exec "$t" -e /usr/local/bin/techheart-firstrun ;;
   esac
-}
+done
 
+# No terminal at all. Fall back to a notification rather than giving up.
+log "no terminal emulator found"
 if command -v kdialog >/dev/null 2>&1; then
-  if kdialog --title "$TITLE" --yesno "$BODY"; then launch; fi
-elif command -v zenity >/dev/null 2>&1; then
-  if zenity --question --title="$TITLE" --text="$BODY"; then launch; fi
+  kdialog --title "TechHeart Arch" \
+          --msgbox "Your install is not finished.\n\nOpen a terminal and run:\n\n    techheart-postinstall"
 elif command -v notify-send >/dev/null 2>&1; then
-  notify-send -u critical -t 30000 "$TITLE" \
+  notify-send -u critical -t 60000 "TechHeart Arch — one step left" \
     "Open a terminal and run:  techheart-postinstall"
 fi
 exit 0
-NOTIFY
-  chmod 0755 /mnt/usr/local/bin/techheart-firstrun-notify
+LAUNCHER
+  chmod 0755 /mnt/usr/local/bin/techheart-firstrun-launch
 
   mkdir -p /mnt/etc/xdg/autostart
   cat > /mnt/etc/xdg/autostart/techheart-firstrun.desktop <<'AUTO'
 [Desktop Entry]
 Type=Application
 Name=TechHeart — finish setting up
-Comment=Reminds you to run the TechHeart post-install on first boot
-Exec=/usr/local/bin/techheart-firstrun-notify
+Comment=Opens the TechHeart post-install welcome screen on first boot
+Exec=/usr/local/bin/techheart-firstrun-launch
 Icon=system-software-install
 Terminal=false
 X-GNOME-Autostart-enabled=true
 NoDisplay=false
 AUTO
   chmod 644 /mnt/etc/xdg/autostart/techheart-firstrun.desktop
-  ok "First-boot reminders installed (motd, shell banner, desktop popup)"
+
+  # Prove the pieces are actually there and runnable before claiming success.
+  for f in /mnt/usr/local/bin/techheart-firstrun \
+           /mnt/usr/local/bin/techheart-firstrun-launch; do
+    [[ -x $f ]] || die "${f#/mnt} was not installed correctly."
+    arch-chroot /mnt bash -n "${f#/mnt}" || die "${f#/mnt} is corrupt."
+  done
+  grep -q firstrun-banner /mnt/etc/zsh/zshrc   || warn "zsh banner hook missing."
+  grep -q firstrun-banner /mnt/etc/bash.bashrc || warn "bash banner hook missing."
+  ok "First-boot reminders installed (terminal window + banner in every shell)"
 
   # Persist install-time choices so the post-install script can act on them.
   mkdir -p /mnt/etc/techheart
