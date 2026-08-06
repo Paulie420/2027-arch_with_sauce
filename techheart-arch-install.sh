@@ -20,13 +20,15 @@
 #
 #  Run from the official Arch ISO, as root, in UEFI mode:
 #
-#      curl -fsSL https://techheart.life/arch | bash
+#      curl -fsSL techheart.life/arch | bash
 #
-#  Prompts are read from /dev/tty on FD 3, never from stdin, which is what
-#  makes the pipe safe: stdin is this script's own source. To pass flags
-#  through the pipe, bash needs -s -- first:
+#  techheart.life/arch is a redirect to the raw file on GitHub, which is the
+#  single source of truth; -L is what follows it. Prompts are read from
+#  /dev/tty on FD 3, never from stdin, which is what makes the pipe safe:
+#  stdin is this script's own source. To pass flags through the pipe, bash
+#  needs -s -- first:
 #
-#      curl -fsSL https://techheart.life/arch | bash -s -- -y
+#      curl -fsSL techheart.life/arch | bash -s -- -y
 #
 #  Flags:
 #      -y, --defaults       take the default answer to every question that has
@@ -80,15 +82,15 @@ usage() {
 
   Run from the official Arch ISO, as root, in UEFI mode:
 
-      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash
-
-  Once techheart.life/arch redirects there, the short form works too:
-
-      curl -fsSL https://techheart.life/arch | bash
+      curl -fsSL techheart.life/arch | bash
 
   To pass flags through a pipe, bash needs -s -- first:
 
-      curl -fsSL https://techheart.life/arch | bash -s -- -y
+      curl -fsSL techheart.life/arch | bash -s -- -y
+
+  If techheart.life is unreachable, the same file straight from GitHub:
+
+      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash
 
   Flags:
       -y, --defaults       take the default answer to every question that has
@@ -155,7 +157,7 @@ else
   # fail somewhere unrecognisable. Stop while the message still makes sense.
   echo "This installer needs a terminal to ask questions on, and there is none." >&2
   echo "Run it from a real console:" >&2
-  echo "    curl -fsSL https://techheart.life/arch -o th.sh && bash th.sh" >&2
+  echo "    curl -fsSL techheart.life/arch -o th.sh && bash th.sh" >&2
   exit 1
 fi
 

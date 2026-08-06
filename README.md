@@ -32,7 +32,7 @@ On top of that: Btrfs with bootable snapshots in the GRUB menu, one-command roll
 **1. Install** — from the official Arch ISO, booted UEFI, as root:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash
+curl -fsSL techheart.life/arch | bash
 ```
 
 **2. Post-install** — after first boot, log in as your user and run:
@@ -47,7 +47,7 @@ Both steps are required. The installer builds the system; the post-install adds 
 
 ```bash
 # take the default answer to every question
-curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash -s -- -y
+curl -fsSL techheart.life/arch | bash -s -- -y
 ```
 
 > Flags go **after `bash -s --`**, not after the URL. Piping means bash reads the
@@ -57,21 +57,26 @@ curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main
 `-y` still asks for the two disks, your username, your passwords, and the typed `ERASE` — there is no safe default for "which device do I wipe". Supply those on the command line too and it runs unattended:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash -s -- -y \
+curl -fsSL techheart.life/arch | bash -s -- -y \
   --disk=/dev/nvme0n1 --key=/dev/sda \
   --hostname=techheart --username=paul --password='...' --force
 ```
 
 Full flag list: `--help`.
 
+> `techheart.life/arch` is a redirect to the raw file in this repo — GitHub
+> stays the single source of truth, and `-L` (the `L` in `-fsSL`) follows it.
+> If the site is ever down, the long form works directly:
+> `curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash`
+
 ### Prefer to read before you run
 
 Sensible. It wipes two devices.
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh
-less techheart-arch-install.sh
-bash techheart-arch-install.sh
+curl -fsSL techheart.life/arch -o th.sh
+less th.sh
+bash th.sh
 ```
 
 > **Is `curl … | bash` safe here?** The usual objection is that a piped script

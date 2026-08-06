@@ -71,13 +71,13 @@ iwctl
 From the Arch ISO, as root:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash
+curl -fsSL techheart.life/arch | bash
 ```
 
-Or, once the short link redirects there:
+That short link is a redirect to the raw file on GitHub, which stays the single source of truth. The `L` in `-fsSL` is what follows it. If the site is ever unreachable, the same file directly:
 
 ```bash
-curl -fsSL https://techheart.life/arch | bash
+curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash
 ```
 
 > **Why a pipe is safe here, when usually it is not.**
@@ -87,9 +87,9 @@ curl -fsSL https://techheart.life/arch | bash
 >
 > That is the mechanical problem solved. The trust problem is not: you are still running unread code, as root, on a machine about to have two disks erased. Reading it first is the better habit.
 > ```bash
-> curl -fsSLO https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh
-> less techheart-arch-install.sh
-> bash techheart-arch-install.sh
+> curl -fsSL techheart.life/arch -o th.sh
+> less th.sh
+> bash th.sh
 > ```
 
 ### The fast path: `-y`
@@ -97,7 +97,7 @@ curl -fsSL https://techheart.life/arch | bash
 Answering twenty questions is fine the first time and tedious the fifth.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash -s -- -y
+curl -fsSL techheart.life/arch | bash -s -- -y
 ```
 
 > **Flags go after `bash -s --`, not after the URL.** Piping means bash is reading the script from standard input; `-s --` tells it that the words after it are arguments for the *script*, not for bash itself. `… | bash -y` would be bash's own `-y` flag, and bash does not have one.
@@ -116,7 +116,7 @@ It deliberately does **not** answer four things:
 You can supply all four on the command line for a genuinely unattended run:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash -s -- -y \
+curl -fsSL techheart.life/arch | bash -s -- -y \
   --disk=/dev/nvme0n1 --key=/dev/sda \
   --hostname=techheart --username=paul \
   --password='...' --force

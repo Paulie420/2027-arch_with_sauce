@@ -34,13 +34,17 @@ usage() {
 
       techheart-postinstall
 
-  Or straight from GitHub:
+  Or, if it is not on this machine yet:
 
-      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-postinstall.sh | bash
+      curl -fsSL techheart.life/arch-post | bash
 
   To pass flags through a pipe, bash needs -s -- first:
 
-      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-postinstall.sh | bash -s -- -y
+      curl -fsSL techheart.life/arch-post | bash -s -- -y
+
+  If techheart.life is unreachable, the same file straight from GitHub:
+
+      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-postinstall.sh | bash
 
   Flags:
       -y, --defaults    say yes to every question and take every default
