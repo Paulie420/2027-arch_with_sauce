@@ -2,9 +2,13 @@
 
 **TechHeart build sheet**
 
-The USB stick holds an encrypted vault, and inside that vault is the **only** key that opens this disk. No stick, no key, no decryption — there is no passphrase that unlocks the drive, because no such keyslot exists. And the stick alone isn't enough either: the vault needs your passphrase.
+The USB stick holds the **only** key that opens this disk. No stick, no key, no decryption — and there is no passphrase that unlocks the drive, because no such keyslot exists.
 
-On top of that: Btrfs with bootable GRUB snapshots, Plymouth "Optimus", DedSec GRUB, KDE Plasma 6 **and** Hyprland from one install.
+On top of that: Btrfs with bootable GRUB snapshots, Plymouth, DedSec GRUB, KDE Plasma 6 **and** Hyprland from one install.
+
+> **This is the same system `techheart-arch-install.sh` builds, done by hand.**
+> Every command here matches what the script runs. If the two ever disagree,
+> the script is correct — it is the tested one.
 
 ---
 
@@ -16,20 +20,25 @@ INTERNAL DISK
  └─ p2   100%     8309   LUKS2    →  cryptroot →  Btrfs @ @home @snapshots @log @cache
 
 USB STICK  (any size — 1 GB is plenty)
- └─ p1   128 MiB  8309   LUKS2    →  usbvault  raw 4 KiB root key inside
+ ├─ p1   128 MiB  8300   ext4     →  LABEL=THKEY   /crypto_keyfile.bin  (4096 bytes)
+ └─ p2   rest     8300   ext4     →  LABEL=THDATA  logs + recovery card
 ```
 
-**Two factors, chained:**
+**The chain:**
 
 1. GRUB and the kernel load from the unencrypted `/boot` on the internal disk.
-2. The initramfs opens `usbvault` with **your passphrase**. No stick → the device never appears → boot stops dead.
-3. The decrypted vault's first 4096 bytes **are** the key to `cryptroot`. Not a file on a filesystem — raw bytes inside the encrypted container.
+2. The initramfs mounts the filesystem labelled `THKEY`, reads `/crypto_keyfile.bin` off it, and uses those 4096 bytes to open `cryptroot`. No stick → no key → boot stops dead.
+3. One line on the kernel command line does the whole job. There is no `/etc/crypttab.initramfs` — see Part 10.
 
-**Why this is genuinely two-factor:** `cryptroot` has exactly **one keyslot**, and its key material is those 4096 random bytes. The passphrase you type is the *vault's* passphrase and is never tested against the root header at all. Without the stick there is no vault, so the correct passphrase opens nothing. There is no second door to root — not a fallback we hope fails, just no door.
+**Why there is exactly one keyslot.** `luksFormat` is handed only the keyfile, so a passphrase keyslot is never created. Nothing you can type will open this volume. That is the design, not a limitation.
 
-**Why `/boot` stays on the internal disk.** Putting the ESP on the stick protects against exactly one thing: an attacker with unsupervised physical access to the machine tampering with your initramfs. Real threat for some people, not for most. What it costs is steep and constant — kernel updates that fail when the stick is out, USB enumeration races during early boot, firmware quirks with removable media, and every recovery path funnelled through one small object you can lose. It also adds **nothing** to the requirement that matters here: the stick is mandatory because it holds the only key, and that's true regardless of where the bootloader lives. Kernels are not secrets. Your data is.
+**Why a label rather than a UUID.** Any stick labelled `THKEY` carrying that file boots the machine, so a spare is a four-minute job instead of a single point of failure. Part 21 covers making one — do it the same day.
 
-> ⚠️ **Snapshots do not contain kernels.** `/boot` is a separate FAT32 partition, outside the Btrfs volume, so a snapshot boots with your *current* kernel. That's why we install `linux-lts` as a second kernel, and why Part 15 documents the kernel-mismatch recovery. Be upfront about this on camera.
+> ⚠️ **The keyfile is plaintext on the stick.** Anyone holding the stick holds the key. This protects against disk theft, resale, RMA and laptop-alone seizure — not against losing a bag with both in it. Keep them apart. If you want a genuine second factor, add a passphrase-protected LUKS container on the stick instead; that is a different build and not what the installer does.
+
+**Why `/boot` stays on the internal disk.** Putting the ESP on the stick protects against exactly one thing: an attacker with unsupervised physical access tampering with your initramfs. Real threat for some people, not for most. What it costs is steep and constant — kernel updates that fail when the stick is out, USB enumeration races during early boot, firmware quirks with removable media, and every recovery path funnelled through one small object you can lose. It also adds **nothing** to the requirement that matters: the stick is mandatory because it holds the only key, and that is true regardless of where the bootloader lives. Kernels are not secrets. Your data is.
+
+> ⚠️ **Snapshots do not contain kernels.** `/boot` is a separate FAT32 partition, outside the Btrfs volume, so a snapshot boots with your *current* kernel. That is why we install `linux-lts` as a second kernel, and why Part 15 documents the kernel-mismatch recovery. Be upfront about this on camera.
 
 ---
 
@@ -37,11 +46,11 @@ USB STICK  (any size — 1 GB is plenty)
 
 - A UEFI machine. Secure Boot **off**.
 - The internal disk you're about to erase.
-- A USB stick — **any size**, it only stores 128 MiB. Small and forgettable is fine; it's no longer boot hardware.
+- A USB stick — **any size**, it only stores 128 MiB plus a log partition. Small and forgettable is fine; it is not boot hardware.
 - A second stick with the Arch ISO.
-- A passphrase you will not forget. Write it down somewhere physical until it's muscle memory.
+- Passwords for root and your user. These are ordinary login passwords — they have nothing to do with the disk.
 
-> 🚨 **Identify your sticks before you start.** Unplug every USB device you don't need — especially any Ventoy or multiboot stick. Run `lsblk -o NAME,SIZE,MODEL,LABEL` with only the ISO stick in, then plug in the key stick and run it again. The device that *appeared* is your key stick. Writing to the wrong one destroys whatever was on it and leaves you with a vault UUID that doesn't match your config.
+> 🚨 **Identify your sticks before you start.** Unplug every USB device you don't need — especially any Ventoy or multiboot stick. Run `lsblk -o NAME,SIZE,MODEL,LABEL` with only the ISO stick in, then plug in the key stick and run it again. The device that *appeared* is your key stick. Writing to the wrong one destroys whatever was on it.
 
 > 💡 **Leave the ISO stick plugged in for the whole install.** Arch's live environment usually copies itself to RAM, but that isn't guaranteed on every setup — and if it hasn't, pulling the medium mid-`pacstrap` corrupts the install. To check: `mount | grep archiso`. If `/run/archiso/bootmnt` is still mounted from the USB device, it must stay in. Not worth the risk either way; use `by-id` names below instead of removing the stick.
 
@@ -64,9 +73,10 @@ USB=/dev/sdb               # CHECK THIS THREE TIMES
 
 ESP="${DISK}${DP}1"        # /boot — unencrypted EFI partition
 LUKSPART="${DISK}${DP}2"   # the encrypted blob
-VAULT="${USB}${UP}1"       # encrypted vault on the stick
+KEYPART="${USB}${UP}1"     # ext4, LABEL=THKEY, holds the keyfile
+DATAPART="${USB}${UP}2"    # ext4, LABEL=THDATA, logs + recovery card
 
-echo "ESP=$ESP   ROOT=$LUKSPART   VAULT=$VAULT"
+echo "ESP=$ESP   ROOT=$LUKSPART   KEY=$KEYPART   DATA=$DATAPART"
 ```
 
 Verify those three are what you expect **before** running anything destructive:
@@ -91,7 +101,7 @@ USB=$(readlink -f /dev/disk/by-id/usb-<YOUR_KEY_STICK>)
 echo "DISK=$DISK   USB=$USB"
 ```
 
-Re-run the `DP`/`UP` block above after this so `ESP`, `LUKSPART` and `VAULT` pick up the resolved paths.
+Re-run the `DP`/`UP` block above after this so `ESP`, `LUKSPART`, `KEYPART` and `DATAPART` pick up the resolved paths.
 
 > 🎥 **Camera note worth keeping in:** every "I wiped the wrong drive" story starts with someone trusting a device letter. Thirty seconds with `by-id` removes the entire class of mistake.
 
@@ -167,7 +177,7 @@ cfdisk "$DISK"
 
 > ⚠️ **Partition 1's type MUST be "EFI System".** UEFI firmware decides whether a partition is bootable by reading this type code — nothing else. Get it wrong and it will format fine, GRUB will install fine and report success, and the machine simply won't list it in the boot menu. There is no error message anywhere.
 
-### 3c — The stick: one small vault
+### 3c — The stick: key partition + log partition
 
 ```bash
 cfdisk "$USB"
@@ -175,9 +185,12 @@ cfdisk "$USB"
 
 1. Choose **gpt**.
 2. **[ New ]** → size `128M` → Enter. Leave the default **Linux filesystem** type.
-3. **[ Write ]** → `yes` → **[ Quit ]**.
+3. **[ New ]** again on the free space → accept the rest of the stick → Enter.
+4. **[ Write ]** → `yes` → **[ Quit ]**.
 
-The rest of the stick stays unallocated. It's a key, not a drive.
+Partition 1 holds the keyfile. Partition 2 is plain ext4 for the install log and
+the recovery card — readable from any machine without decrypting anything, which
+is the copy you will actually be able to reach when the laptop will not boot.
 
 ### 3d — Verify before moving on
 
@@ -192,98 +205,103 @@ sda    238.5G disk
 ├─sda1     1G part EFI System          ← must say EFI System
 └─sda2 237.5G part Linux filesystem    ← type is cosmetic, either is fine
 sdb     28.9G disk
-└─sdb1   128M part Linux filesystem
+├─sdb1   128M part Linux filesystem
+└─sdb2  28.8G part Linux filesystem
 ```
 
-Only the **EFI System** line is a hard requirement. If you'd like the LUKS partitions labelled accurately anyway — nice on camera, no effect on anything — you can retype them without touching data:
+Only the **EFI System** line is a hard requirement. If you would like the internal
+LUKS partition typed accurately anyway — nice on camera, no effect on anything:
 
 ```bash
 sgdisk -t 2:8309 "$DISK"    # internal partition 2 -> Linux LUKS
-sgdisk -t 1:8309 "$USB"     # stick partition 1    -> Linux LUKS
-partprobe "$DISK" "$USB"
+partprobe "$DISK"
 ```
 
-> 🚨 **Look at the device names in that output, not just the types.** `sdb` must be the key stick. If the sizes don't match what you expect, stop and re-run Part 0 — writing the vault to the wrong stick means the UUID baked into your config later won't exist, and the machine will drop into an initramfs emergency shell you can't log into.
+> 🚨 **Look at the device names in that output, not just the types.** `sdb` must be the key stick. If the sizes don't match what you expect, stop and re-run Part 0.
+
+Now make the filesystems. The **labels are load-bearing** — the initramfs finds the
+key by label, so a typo here is a machine that will not boot:
 
 ```bash
-mkfs.fat -F32 -n EFI "$ESP"
-blkid "$ESP"                    # must report TYPE="vfat"
+mkfs.fat -F32 -n EFI   "$ESP"
+mkfs.ext4 -L THKEY     "$KEYPART"
+mkfs.ext4 -L THDATA    "$DATAPART"
+
+blkid "$ESP" "$KEYPART" "$DATAPART"
+# ESP must be TYPE="vfat"; the stick partitions TYPE="ext4"
+# with LABEL="THKEY" and LABEL="THDATA" exactly.
 ```
 
-> 🎥 **Camera note:** the stick uses 128 MiB and nothing else. Any spare stick works, and making three identical backups costs nothing.
+> 🎥 **Camera note:** the key itself is 4 KiB. Any spare stick works, and making three identical backups costs nothing.
 
 ---
 
-# PART 4 — The vault
+# PART 4 — The keyfile
 
-Create the encrypted container on the stick. **This passphrase is the one you'll type at every boot.**
+4096 bytes of pure entropy on the stick. This is the only thing that will ever
+open the disk:
+
+```bash
+mkdir -p /run/keymnt
+mount "$KEYPART" /run/keymnt
+
+dd if=/dev/urandom of=/run/keymnt/crypto_keyfile.bin \
+   bs=4096 count=1 conv=fsync status=progress
+chmod 600 /run/keymnt/crypto_keyfile.bin
+sync
+```
+
+### ✅ Gate — do not proceed until both pass
+
+```bash
+stat -c%s /run/keymnt/crypto_keyfile.bin     # must print exactly 4096
+blkid -s LABEL -o value "$KEYPART"           # must print exactly THKEY
+```
+
+If the size is anything other than 4096, delete it and run the `dd` again. If the
+label is wrong, `e2label "$KEYPART" THKEY` fixes it without touching the file.
+
+> ⚠️ **Never re-run the `dd` above once you have reached Part 5.** It generates a fresh key and orphans the volume already keyed to the old one.
+
+---
+
+# PART 5 — LUKS2 on the internal disk, keyed only by that file
+
+`luksFormat` is handed **only** the keyfile, so no passphrase keyslot is ever
+created:
 
 ```bash
 cryptsetup luksFormat --type luks2 \
   --cipher aes-xts-plain64 --key-size 512 --hash sha512 --pbkdf argon2id \
-  "$VAULT"
-# Type YES in capitals, then your passphrase twice.
-
-cryptsetup open "$VAULT" usbvault
-```
-
-Now fill the vault with pure entropy. This is the disk key — it is never a file, it never touches a filesystem, it exists only inside the encrypted container:
-
-```bash
-dd if=/dev/urandom of=/dev/mapper/usbvault bs=4096 count=1 conv=fsync status=progress
-```
-
-### ✅ Gate — do not proceed until all three pass
-
-Part 5 reads its key from `/dev/mapper/usbvault`. If that device isn't open, `luksFormat` aborts and writes **nothing** — and the next command will tell you the disk "is not a valid LUKS device."
-
-```bash
-blkid "$VAULT"                  # must report TYPE="crypto_LUKS"
-ls -l /dev/mapper/usbvault      # must exist
-dd if=/dev/mapper/usbvault bs=4096 count=1 2>/dev/null | wc -c    # must print 4096
-```
-
-If the mapper device is missing — new shell, closed vault, interrupted step — just reopen it. The key is already written to the stick and survives:
-
-```bash
-cryptsetup open "$VAULT" usbvault
-```
-
-> ⚠️ **Never re-run the `dd` above once you've reached Part 5.** It generates a fresh key and orphans any volume already keyed to the old one.
-
----
-
-# PART 5 — LUKS2 on the internal disk, keyed only by the vault
-
-```bash
-cryptsetup luksFormat --type luks2 \
-  --cipher aes-xts-plain64 --key-size 512 --hash sha512 --pbkdf argon2id \
-  --key-file /dev/mapper/usbvault --keyfile-size 4096 \
+  --key-file /run/keymnt/crypto_keyfile.bin \
   "$LUKSPART"
-# Type YES in capitals. Note there is NO passphrase prompt — the vault is the key.
+# Type YES in capitals. Note there is NO passphrase prompt — the file is the key.
 ```
 
 > ⚠️ **`YES` must be capitals.** Lowercase `yes` aborts the command and writes nothing —
-> and the verification below will then report "not a valid LUKS device." Same outcome if
-> the vault isn't open: cryptsetup can't read the key, aborts, and leaves the disk untouched.
-> Watch this command's output before running the next one.
+> and the verification below will then report "not a valid LUKS device." Watch this
+> command's output before running the next one.
 
-**Prove it has exactly one keyslot before going further:**
+**Prove the keyfile opens it, and that there is exactly one keyslot, before
+building anything on top:**
 
 ```bash
+cryptsetup open --test-passphrase --key-file /run/keymnt/crypto_keyfile.bin "$LUKSPART" \
+  && echo "keyfile verified"
+
 cryptsetup luksDump "$LUKSPART" | grep -A2 '^Keyslots:'
 # Slot 0 and nothing else. A second slot here means something added
 # an independent way in — start Part 5 over.
 ```
 
 ```bash
-cryptsetup open --key-file /dev/mapper/usbvault --keyfile-size 4096 \
-  "$LUKSPART" cryptroot
+cryptsetup open --key-file /run/keymnt/crypto_keyfile.bin "$LUKSPART" cryptroot
 
-ls -l /dev/mapper/            # usbvault + cryptroot
+ls -l /dev/mapper/            # cryptroot
 ```
 
-> 🎥 **The proof shot.** Try the vault passphrase against the root volume directly. It fails, because it was never a root key:
+> 🎥 **The proof shot.** Try to open the root volume with a passphrase. There is no
+> keyslot it can match, so it fails no matter what you type:
 > ```bash
 > cryptsetup open "$LUKSPART" test
 > # "No key available with this passphrase."
@@ -432,7 +450,9 @@ DISK=/dev/nvme0n1
 USB=/dev/sdb
 [[ "$DISK" =~ (nvme|mmcblk) ]] && DP="p" || DP=""
 [[ "$USB"  =~ (nvme|mmcblk) ]] && UP="p" || UP=""
-LUKSPART="${DISK}${DP}1"; ESP="${USB}${UP}1"; VAULT="${USB}${UP}2"
+ESP="${DISK}${DP}1"; LUKSPART="${DISK}${DP}2"
+KEYPART="${USB}${UP}1"; DATAPART="${USB}${UP}2"
+ROOT_UUID=$(blkid -s UUID -o value "$LUKSPART")
 ```
 
 ```bash
@@ -503,80 +523,64 @@ visudo -c                                 # "parsed OK"
 
 # PART 10 — The unlock chain
 
-Grab both UUIDs. **Never** append raw `blkid` output into a config file — these are shell-sourced and raw output corrupts them.
+Grab the root UUID. **Never** append raw `blkid` output into a config file.
 
 ```bash
 ROOT_UUID=$(blkid -s UUID -o value "$LUKSPART")
-VAULT_UUID=$(blkid -s UUID -o value "$VAULT")
 echo "ROOT_UUID=$ROOT_UUID"
-echo "VAULT_UUID=$VAULT_UUID"
-# Both must be non-empty. If either is blank, STOP.
+# Must be non-empty. If it is blank, STOP.
 ```
 
-### 10a — `/etc/crypttab.initramfs`
+### 10a — There is no `/etc/crypttab.initramfs`
 
-This is the whole chain, in two lines. `mkinitcpio`'s `sd-encrypt` hook bakes this file into the initramfs as `/etc/crypttab`.
+This build puts the whole chain on the **kernel command line** instead, which is
+the configuration documented in `systemd-cryptsetup-generator(8)`.
 
-```bash
-vim /etc/crypttab.initramfs
+> ⚠️ **Do not create `/etc/crypttab.initramfs`.** The ArchWiki is explicit that
+> `rd.luks.*` and `crypttab.initramfs` conflict: when any `rd.luks.*` parameter is
+> present, systemd activates **only** the devices named on the kernel command line
+> and logs *"Not creating device 'X' because it was not specified on the kernel
+> command line."* Pick one mechanism. This build picks `rd.luks.*`.
+
+Three parameters do the whole job (they go into GRUB in Part 11):
+
+```
+rd.luks.name=<ROOT_UUID>=cryptroot
+rd.luks.key=<ROOT_UUID>=/crypto_keyfile.bin:LABEL=THKEY
+rd.luks.options=<ROOT_UUID>=keyfile-timeout=15s
 ```
 
-Type these two lines. Substitute the two UUIDs you just printed — this is the one place in the whole install where you type them by hand, so read them back carefully:
+- **`rd.luks.name`** names the opened volume `cryptroot`.
+- **`rd.luks.key`** is the interesting one: the `:LABEL=THKEY` suffix tells the
+  generator to mount the filesystem labelled `THKEY` *first*, then read
+  `/crypto_keyfile.bin` off it, then unlock. Because it matches on **label**, any
+  spare stick you make later works with no reconfiguration.
+- **`rd.luks.options=…keyfile-timeout=15s`** means a missing stick gives up after
+  15 seconds instead of hanging forever. It then offers a passphrase prompt that
+  **cannot** succeed, because no passphrase keyslot exists. That is the demo.
 
-```
-# name      backing device                    key                    options
-usbvault    UUID=<VAULT_UUID>                 none                   luks
-cryptroot   UUID=<ROOT_UUID>                  /dev/mapper/usbvault   luks,keyfile-size=4096
-```
-
-```bash
-chmod 600 /etc/crypttab.initramfs
-```
-
-Line 1: open the vault, prompt for a passphrase (`none` means ask).
-Line 2: open root, reading its key from the first 4096 bytes of the decrypted vault.
-
-> 💡 **Typing UUIDs is the easiest place to fatfinger this whole build.** If you'd rather not, run this in a second TTY and copy from the output — or just paste the UUIDs in from `blkid` output on screen:
-> ```bash
-> blkid -s UUID -o value "$VAULT"   # line 1
-> blkid -s UUID -o value "$LUKSPART" # line 2
-> ```
-> Then check your work character by character before saving.
-
-### 10b — Guarantee the ordering
-
-`systemd` should sequence these automatically. This drop-in makes it explicit and is harmless if redundant — cheap insurance on a chain where getting it wrong means an unbootable machine.
-
-```bash
-mkdir -p '/etc/systemd/system/systemd-cryptsetup@cryptroot.service.d'
-vim '/etc/systemd/system/systemd-cryptsetup@cryptroot.service.d/10-vault-order.conf'
-```
-
-```ini
-[Unit]
-After=systemd-cryptsetup@usbvault.service
-Requires=systemd-cryptsetup@usbvault.service
-```
-
-> ⚠️ Those single quotes around the path are required — `@` and the `.d` directory confuse the shell without them. And the directory name must match the volume name in `crypttab` exactly: `cryptroot`.
-
-### 10c — mkinitcpio
+### 10b — mkinitcpio
 
 ```bash
 vim /etc/mkinitcpio.conf
 ```
 
 ```bash
-MODULES=(btrfs usb_storage uas xhci_pci)
+MODULES=(ext4 btrfs usb_storage uas xhci_pci)
 BINARIES=()
-FILES=(/etc/systemd/system/systemd-cryptsetup@cryptroot.service.d/10-vault-order.conf)
+FILES=()
 HOOKS=(base systemd plymouth autodetect microcode modconf kms keyboard sd-vconsole block sd-encrypt filesystems fsck grub-btrfs-overlayfs)
 ```
 
-- `usb_storage uas xhci_pci` — the initramfs must see the stick's vault partition. `autodetect` trims aggressively and will happily leave these out; `MODULES` forces them in.
-- No filesystem module is needed for the key — the vault is raw bytes, not a file.
-- `systemd` (not `udev`) gives us `sd-encrypt`, the only hook that reads `crypttab.initramfs`.
-- `plymouth` right after `systemd`; `sd-encrypt` **after** `block`; `grub-btrfs-overlayfs` **last**.
+- **`ext4` is the module people forget**, and its absence looks exactly like a
+  wrong key. The initramfs has to *mount* the key stick to read a file off it —
+  unlike a raw-bytes design, a filesystem driver is mandatory here.
+- `usb_storage uas xhci_pci` — the USB stack. `autodetect` trims aggressively and
+  will happily leave these out; `MODULES` forces them in.
+- `systemd` (not `udev`) gives us `sd-encrypt`, the only hook that understands
+  `rd.luks.key=UUID=/path:LABEL=…`.
+- `plymouth` right after `systemd`; `sd-encrypt` **after** `block`;
+  `grub-btrfs-overlayfs` **last**, so read-only snapshots can boot.
 
 > NVIDIA: also add `nvidia nvidia_modeset nvidia_uvm nvidia_drm` to `MODULES`.
 
@@ -584,39 +588,52 @@ HOOKS=(base systemd plymouth autodetect microcode modconf kms keyboard sd-vconso
 mkinitcpio -P
 ```
 
-**Verify the chain actually landed inside the image before you ever reboot:**
+**Verify the modules actually landed inside the image before you ever reboot:**
 
 ```bash
-lsinitcpio -l /boot/initramfs-linux.img | grep -E 'crypttab|cryptsetup@cryptroot'
-# Expect: etc/crypttab  AND  the 10-vault-order.conf drop-in
+lsinitcpio -l /boot/initramfs-linux.img | grep -E 'ext4|usb_storage'
 ```
 
-If `etc/crypttab` isn't in there, nothing downstream will work. Fix it now, not at 2am.
+> 💡 A blank result is not automatically a failure: if your kernel has these
+> built in rather than as modules, they will not appear as files. Check with
+> `grep -E 'CONFIG_EXT4_FS=|CONFIG_USB_STORAGE=' /proc/config.gz` (via `zgrep`)
+> — `=y` means built in and you are fine. `=m` with nothing in the initramfs
+> means fix it now, not at 2am.
 
 ---
 
-# PART 11 — GRUB on the stick
+# PART 11 — GRUB on the internal disk
 
-> ⚠️ **Do not add `rd.luks.*` kernel parameters.** The ArchWiki is explicit: using
-> `rd.luks.*` together with `/etc/crypttab.initramfs` causes conflicts. When any
-> `rd.luks.*` parameter is present, systemd activates **only** the devices named on the
-> kernel command line and logs *"Not creating device 'X' because it was not specified on
-> the kernel command line."* Part 10 already defines both devices by UUID, with the
-> keyfile and its size. The command line must stay out of it.
+GRUB installs to the **internal** ESP, not the stick. The stick holds the key and
+nothing else — see the architecture note at the top for why.
 
 ```bash
 vim /etc/default/grub
 ```
 
-Find each of these lines and set them as shown. They're scattered through the file and most are commented out — uncomment as needed.
+Find each of these lines and set them as shown. They are scattered through the
+file and most are commented out — uncomment as needed. Substitute your real
+`ROOT_UUID` in the first one:
 
 ```bash
-GRUB_CMDLINE_LINUX=""
+GRUB_CMDLINE_LINUX="rd.luks.name=<ROOT_UUID>=cryptroot rd.luks.key=<ROOT_UUID>=/crypto_keyfile.bin:LABEL=THKEY rd.luks.options=<ROOT_UUID>=keyfile-timeout=15s"
 GRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet splash rd.udev.log_level=3 vt.global_cursor_default=0"
 GRUB_PRELOAD_MODULES="part_gpt part_msdos"
 GRUB_TIMEOUT=5
 GRUB_GFXMODE=1920x1080,auto
 ```
+
+> 💡 **That is the one place in the whole install where a UUID is typed by hand,
+> three times.** Rather than retyping it, build the line in the shell and let it
+> substitute for you:
+> ```bash
+> printf 'GRUB_CMDLINE_LINUX="rd.luks.name=%s=cryptroot rd.luks.key=%s=/crypto_keyfile.bin:LABEL=THKEY rd.luks.options=%s=keyfile-timeout=15s"\n' \
+>   "$ROOT_UUID" "$ROOT_UUID" "$ROOT_UUID"
+> ```
+> Then paste that single line in, replacing the existing `GRUB_CMDLINE_LINUX=`.
+
+If you enabled hibernation, `GRUB_CMDLINE_LINUX_DEFAULT` also needs
+`resume=UUID=<ROOT_UUID> resume_offset=<OFFSET>` appended — see Part 13.
 
 Also confirm `GRUB_DISABLE_SUBMENU` is left commented out — the snapshot list *is* a submenu, so disabling submenus hides it.
 
@@ -626,7 +643,7 @@ Save with `:wq`, then read it back on camera:
 grep -E '^GRUB_(CMDLINE|PRELOAD|TIMEOUT|GFXMODE|DISABLE_SUBMENU)' /etc/default/grub
 ```
 
-`GRUB_CMDLINE_LINUX` is deliberately empty. The entire unlock chain lives in `crypttab.initramfs` — one place, by UUID, with the keyfile and its size. That's the supported configuration and it's why the Part 10 `lsinitcpio` check matters so much: it's the only thing standing between you and a boot that can't unlock.
+`GRUB_CMDLINE_LINUX` carries the entire unlock chain — the volume name, the keyfile path with its `LABEL=` lookup, and the timeout. That is the configuration documented in `systemd-cryptsetup-generator(8)`, and it is why the verification below matters so much: those parameters are the only thing standing between you and a boot that cannot unlock.
 
 > 🚫 **Do NOT add `root=` or `rootflags=` by hand.** `grub-mkconfig` generates both from `/etc/fstab`. Adding them manually duplicates the parameters and hangs the boot.
 
@@ -634,20 +651,29 @@ Install in **removable mode**, because NVRAM boot entries pointing at removable 
 
 ```bash
 grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=GRUB --recheck
+# Belt and braces: also install to the removable-media fallback path. Some
+# firmware forgets or mangles NVRAM entries; every firmware boots this path.
+grub-install --target=x86_64-efi --efi-directory=/boot --removable
 grub-mkconfig -o /boot/grub/grub.cfg
 ```
 
-That writes `/boot/EFI/GRUB/grubx64.efi` and registers an NVRAM boot entry pointing at it.
+That writes `/boot/EFI/GRUB/grubx64.efi`, the fallback `/boot/EFI/BOOT/BOOTX64.EFI`, and registers an NVRAM boot entry.
 
 **Verify:**
 
 ```bash
 ls /boot/EFI/GRUB/grubx64.efi                               # must exist
+ls /boot/EFI/BOOT/BOOTX64.EFI                               # removable fallback
 efibootmgr -v | grep -i grub                                # NVRAM entry registered
 grep -o 'rootflags=[^ ]*' /boot/grub/grub.cfg | sort -u     # subvol=@ and NO subvolid
 grep -c 'root=UUID' /boot/grub/grub.cfg                     # non-zero
-grep -c 'rd.luks' /boot/grub/grub.cfg                       # must be 0
+grep -c "rd.luks.key=$ROOT_UUID" /boot/grub/grub.cfg        # must be non-zero
+grep -c 'LABEL=THKEY' /boot/grub/grub.cfg                   # must be non-zero
 ```
+
+> ⚠️ The last two are the ones that matter. If `rd.luks.key` or `LABEL=THKEY` is
+> missing from `grub.cfg`, the machine will boot to an initramfs emergency shell
+> no matter how correct everything else is.
 
 ---
 
@@ -656,19 +682,23 @@ grep -c 'rd.luks' /boot/grub/grub.cfg                       # must be 0
 `/boot` is an ordinary internal partition, so there's no removable-media guard to install. Instead, verify the three things that must be true before you reboot:
 
 ```bash
-# 1. The unlock chain is inside the initramfs
-lsinitcpio -l /boot/initramfs-linux.img | grep -E 'crypttab|cryptsetup@cryptroot'
+# 1. The unlock chain is on the kernel command line
+grep -o 'rd.luks[^ ]*' /boot/grub/grub.cfg | sort -u
+#    Expect all three: rd.luks.name, rd.luks.key (with :LABEL=THKEY), rd.luks.options
 
-# 2. Both kernels and their initramfs images exist
+# 2. The key stick is still labelled correctly
+blkid -s LABEL -o value "$KEYPART"          # must print THKEY
+
+# 3. Both kernels and their initramfs images exist
 ls -l /boot/vmlinuz-linux /boot/vmlinuz-linux-lts \
       /boot/initramfs-linux.img /boot/initramfs-linux-lts.img
 
-# 3. GRUB is installed and knows where root is
+# 4. GRUB is installed and knows where root is
 ls /boot/EFI/GRUB/grubx64.efi
 grep -o 'rootflags=[^ ]*' /boot/grub/grub.cfg | sort -u
 ```
 
-If `etc/crypttab` is missing from check 1, **stop.** Go back to Part 10 — that file is the entire unlock chain, and without it you will land in an initramfs emergency shell that you cannot log into (the initramfs has no root password, so you'll see *"Cannot open access to console, the root account is locked"*).
+If check 1 comes back empty, **stop.** Go back to Part 11 — those parameters are the entire unlock chain, and without them you will land in an initramfs emergency shell that you cannot log into (the initramfs has no root password, so you will see *"Cannot open access to console, the root account is locked"*).
 
 ---
 
@@ -714,23 +744,22 @@ grep '^PACCACHE_ARGS' /etc/conf.d/pacman-contrib    # must print PACCACHE_ARGS="
 exit                      # leave the chroot
 umount -R /mnt
 cryptsetup close cryptroot
-cryptsetup close usbvault
+umount /run/keymnt
 reboot
 ```
 
-**Leave the stick in.** You should get: GRUB → Optimus splash → passphrase prompt → SDDM.
+**Leave the stick in.** You should get: GRUB → Plymouth splash → SDDM. **Nothing to type at all** — that is the point.
 
 ### The demo everyone came for
 
-1. Shut down. **Pull the stick.** Power on. GRUB loads normally, Plymouth starts — and then it stops. The vault device never appears, so there is nothing to unlock and nothing to type into. Boot dead-ends.
-2. Insert the stick, power on, and at the passphrase prompt type it wrong a few times. Nothing.
-3. Type it right. Straight in.
-4. The flex — from a live ISO **with the stick out**, try that same passphrase directly against the root partition:
+1. Shut down. **Pull the stick.** Power on. GRUB loads normally, Plymouth starts — then it waits 15 seconds and offers a passphrase prompt. Type anything you like, for as long as you like. There is nothing behind it.
+2. Insert the stick, power on. Straight through to the login screen with no typing.
+3. The flex — from a live ISO **with the stick out**, prove there is no door:
    ```bash
    cryptsetup luksDump <INTERNAL_DISK>2 | grep -A2 '^Keyslots:'   # exactly one slot
-   cryptsetup open <INTERNAL_DISK>2 test                          # your passphrase FAILS
+   cryptsetup open <INTERNAL_DISK>2 test                          # every passphrase FAILS
    ```
-   That's the receipt, and it's the whole thesis on screen. The passphrase you type every day is not a root key and never was — it only ever opened the vault. No vault, no key, no disk.
+   That is the receipt, and it is the whole thesis on screen. There is no passphrase that opens this disk — not a forgotten one, not a weak one. The keyslot simply does not exist.
 
 ---
 
@@ -947,7 +976,7 @@ sudo plymouthd --debug --tty=/dev/tty2 ; sudo plymouth --show-splash
 sleep 8 ; sudo plymouth --quit
 ```
 
-> 🎥 Nice beat: the Optimus splash is what your **vault passphrase prompt** renders on top of. systemd's password agent routes through Plymouth automatically — no `plymouth-encrypt` hook, no extra config.
+> 🎥 Nice beat: with the stick in there is no prompt at all — the splash runs straight through to the login screen. Pull the stick and the same splash is what the (futile) passphrase prompt renders on top of, because systemd's password agent routes through Plymouth automatically. No `plymouth-encrypt` hook, no extra config.
 
 ---
 
@@ -1027,38 +1056,45 @@ sudo firewall-cmd --state
 
 The stick is now a single point of failure for *booting* and for *decrypting*. Lose it with no backup and the data is gone — mathematically, permanently. Do all three of these today.
 
-### 1. Clone the vault partition — do this the same day
+### 1. Make a spare key stick — do this the same day
 
-The vault is only 128 MiB, so this takes seconds. A byte-for-byte copy keeps the UUID identical, which is what `crypttab.initramfs` matches on — so a clone is a drop-in replacement with **no config changes at all**:
+The initramfs finds the key by **filesystem label**, not by device or UUID. That is
+what makes spares trivial: any stick labelled `THKEY` carrying `/crypto_keyfile.bin`
+boots your machine, with no reconfiguration anywhere.
 
-```bash
-sudo dd if=<STICK>1 of=~/thvault-$(date +%F).img bs=4M status=progress conv=fsync
-gpg --symmetric --cipher-algo AES256 ~/thvault-*.img
-shred -u ~/thvault-*.img
-```
-
-Write it to a spare stick (partition it exactly as in Part 3c first):
+Partition a blank stick exactly as in Part 3c, then:
 
 ```bash
-sudo dd if=thvault-<DATE>.img of=<SPARE_STICK>1 bs=4M status=progress conv=fsync
-sync
+sudo mkdir -p /mnt/new /mnt/old
+sudo mount <SPARE_STICK>1 /mnt/new
+sudo mount /dev/disk/by-label/THKEY /mnt/old       # your current key
+
+sudo cp /mnt/old/crypto_keyfile.bin /mnt/new/
+sudo chmod 600 /mnt/new/crypto_keyfile.bin
+sudo umount /mnt/new /mnt/old
 ```
 
-> ⚠️ **Clones share the vault's UUID, so never plug two in at once** — `/dev/disk/by-uuid/` becomes ambiguous and the boot can pick the wrong one. One on the keyring, one in a drawer, one off-site.
+> ⚠️ **Never plug two `THKEY` sticks in at once.** Two filesystems with the same
+> label is an ambiguous match and which one wins is a coin flip. One on the
+> keyring, one in a drawer, one off-site — which is the point of a spare anyway.
 
-> The vault is still encrypted with your passphrase, so a stolen clone is not immediately game over — but treat the image as key material regardless.
+### 2. Encrypted offsite copy of the key
 
-### 2. Offline copy of the root key
+A stick in a drawer is a stick in a burgled house.
 
 ```bash
-sudo cryptsetup open <STICK>1 usbvault
-sudo dd if=/dev/mapper/usbvault bs=4096 count=1 of=~/rootkey.bin
-gpg --symmetric --cipher-algo AES256 ~/rootkey.bin
-shred -u ~/rootkey.bin
-sudo cryptsetup close usbvault
+sudo mount /dev/disk/by-label/THKEY /mnt/old
+gpg --symmetric --cipher-algo AES256 -o ~/crypto_keyfile.bin.gpg \
+    /mnt/old/crypto_keyfile.bin
+sudo umount /mnt/old
 ```
 
-Different passphrase from the vault. Different location.
+Put `crypto_keyfile.bin.gpg` in cloud storage, in email to yourself, wherever. It
+is useless without the passphrase you just typed — so use a real one, and make
+sure you can still remember it in two years.
+
+> ⚠️ **The keyfile on the stick is plaintext.** Anyone who takes the stick has
+> the key. The GPG passphrase protects the *offsite copy*, not the stick.
 
 ### 3. LUKS header backup
 
@@ -1071,26 +1107,41 @@ gpg --symmetric --cipher-algo AES256 ~/luks-header-*.img
 shred -u ~/luks-header-*.img
 ```
 
-> ⚠️ A header backup contains a live keyslot. If you ever rotate the key, an old header backup will still unlock the drive.
+> ⚠️ A header backup contains a live keyslot. Anyone holding the header backup
+> *and* your keyfile can open the disk, even if you later rotate the key. Treat
+> the encrypted image as key material.
 
 ### Emergency access from a live ISO
 
 ```bash
-cryptsetup open <STICK>1 usbvault                       # your vault passphrase
-cryptsetup open --key-file /dev/mapper/usbvault --keyfile-size 4096 \
+mkdir -p /run/keymnt
+mount /dev/disk/by-label/THKEY /run/keymnt
+cryptsetup open --key-file /run/keymnt/crypto_keyfile.bin \
   <INTERNAL_DISK>2 cryptroot
 mount -o subvol=@ /dev/mapper/cryptroot /mnt
 mount <INTERNAL_DISK>1 /mnt/boot
 arch-chroot /mnt
 ```
 
-### Rotating the passphrase
+### Rotating the key
 
-Changes the vault's passphrase only. The root key is untouched, so nothing else needs regenerating:
+There is no passphrase to change. Rotating means generating a new keyfile, adding
+it to the header, and removing the old one — and every spare stick must be
+updated, or it stops working:
 
 ```bash
-sudo cryptsetup luksChangeKey <STICK>1
+# new key material on the mounted stick
+sudo dd if=/dev/urandom of=/run/keymnt/crypto_keyfile.new bs=4096 count=1 conv=fsync
+sudo cryptsetup luksAddKey <INTERNAL_DISK>2 /run/keymnt/crypto_keyfile.new \
+  --key-file /run/keymnt/crypto_keyfile.bin
+sudo cryptsetup luksRemoveKey <INTERNAL_DISK>2 \
+  --key-file /run/keymnt/crypto_keyfile.bin
+sudo mv /run/keymnt/crypto_keyfile.new /run/keymnt/crypto_keyfile.bin
 ```
+
+> ⚠️ Between `luksAddKey` and `luksRemoveKey` there are briefly **two** keyslots.
+> Confirm the new key opens the volume before removing the old one, and copy the
+> new keyfile to every spare stick the same day.
 
 ---
 
@@ -1098,18 +1149,18 @@ sudo cryptsetup luksChangeKey <STICK>1
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| **Install-time:** `Device /dev/XXX is not a valid LUKS device` | `luksFormat` never completed, so there's no header to read | Check `ls -l /dev/mapper/usbvault` (Part 5 needs it open), confirm you typed `YES` in capitals, then re-run Part 5's `luksFormat` |
+| **Install-time:** `Device /dev/XXX is not a valid LUKS device` | `luksFormat` never completed, so there's no header to read | Confirm you typed `YES` in capitals and that the keyfile exists (`stat -c%s /run/keymnt/crypto_keyfile.bin` = 4096), then re-run Part 5's `luksFormat` |
 | **Install-time:** device letters aren't what you expected | USB enumeration order isn't stable, and two sticks are plugged in | `lsblk -o NAME,SIZE,TYPE,FSTYPE,MODEL` — identify by MODEL and SIZE, never by letter. Re-set the Part 0 variables |
-| **Install-time:** `Failed to open key file` during `luksFormat` | the vault isn't open | `cryptsetup open "$VAULT" usbvault`, then retry. Do **not** re-run the Part 4 `dd` |
+| **Install-time:** `Failed to open key file` during `luksFormat` | the key stick isn't mounted | `mount "$KEYPART" /run/keymnt`, then retry. Do **not** re-run the Part 4 `dd` |
 | **Internal disk not listed in the BIOS boot menu at all** | partition 1 isn't typed **EFI System** | `sgdisk -p <INTERNAL_DISK>` — Code column must be `EF00`. Fix non-destructively: `sgdisk -t 1:ef00 <INTERNAL_DISK> && partprobe <INTERNAL_DISK>` |
 | Stick not listed, and partition 1 *is* EF00 | ThinkPad firmware settings | F1 → Security → Secure Boot **Disabled**; Startup → UEFI/Legacy Boot → **UEFI Only**; Startup → USB UEFI BIOS Support → **Enabled**. Use a direct USB-A port, not a dock or hub |
-| **Emergency shell: "Cannot open access to console, the root account is locked"** | You are still in the **initramfs** — `cryptroot` never opened, so the real root (with your password) was never reached | Almost always a vault UUID mismatch: the `VAULT_UUID` in `crypttab.initramfs` doesn't exist on the plugged-in stick. Boot the ISO, `blkid` the stick, compare. See "vault UUID mismatch" below |
-| **Vault UUID mismatch** — config points at a stick you overwrote or rebuilt | `crypttab.initramfs` hardcodes the UUID captured in Part 10 | Boot the ISO, open the *correct* vault, chroot in, re-run Part 10 with the real UUID, `mkinitcpio -P`. If no surviving vault opens root, the key is gone — reinstall |
+| **Emergency shell: "Cannot open access to console, the root account is locked"** | You are still in the **initramfs** — `cryptroot` never opened, so the real root (with your password) was never reached | Almost always the stick: wrong label, missing keyfile, or `ext4` absent from the initramfs. Boot the ISO and check `blkid -s LABEL -o value <STICK>1` prints `THKEY` |
+| **Label mismatch** — stick rebuilt or relabelled | the cmdline matches `LABEL=THKEY` exactly | `e2label <STICK>1 THKEY`. No reinstall and no config change — the label is the whole lookup. If no surviving copy of the keyfile exists, the data is gone |
 | "No bootable device" | firmware boot order, or Secure Boot on | Boot menu → pick the internal disk. Disable Secure Boot. Confirm `/boot/EFI/GRUB/grubx64.efi` exists and `efibootmgr -v` lists it |
-| Passphrase prompt never appears; drops to emergency shell | `crypttab` didn't make it into the initramfs | `lsinitcpio -l /boot/initramfs-linux.img \| grep crypttab` — if absent, check `sd-encrypt` is in HOOKS, rerun `mkinitcpio -P` |
-| Vault opens, root doesn't | ordering, or wrong keyfile size | Confirm the Part 10b drop-in is inside the initramfs; confirm `keyfile-size=4096` in `crypttab.initramfs` |
-| `Not creating device 'X' because it was not specified on the kernel command line` | `rd.luks.*` params present alongside `crypttab.initramfs` | Empty `GRUB_CMDLINE_LINUX`, `grub-mkconfig -o /boot/grub/grub.cfg`. See the warning in Part 11 |
-| Emergency shell; vault device never appears | slow USB enumeration — the stick wasn't ready when systemd looked | Add `rootdelay=5` to `GRUB_CMDLINE_LINUX_DEFAULT`. Try a USB 2 port; some xHCI controllers enumerate late |
+| Drops straight to emergency shell, stick present | `ext4` missing from the initramfs, so the stick cannot be mounted | `lsinitcpio -l /boot/initramfs-linux.img \| grep ext4` — if absent and your kernel does not build it in, add it to `MODULES` and rerun `mkinitcpio -P` |
+| Stick mounts, root doesn't open | wrong keyfile, or it was regenerated after `luksFormat` | `cryptsetup open --test-passphrase --key-file /run/keymnt/crypto_keyfile.bin <INTERNAL_DISK>2` from a live ISO. If that fails, this keyfile is not the one the header was built with |
+| `Not creating device 'X' because it was not specified on the kernel command line` | `/etc/crypttab.initramfs` exists alongside the `rd.luks.*` params | Delete `/etc/crypttab.initramfs`, `mkinitcpio -P`, `grub-mkconfig -o /boot/grub/grub.cfg`. See the warning in Part 10a |
+| Emergency shell; the stick never appears at all | slow USB enumeration — the stick wasn't ready when systemd looked | Raise the timeout in `rd.luks.options=…keyfile-timeout=15s`, or add `rootdelay=5` to `GRUB_CMDLINE_LINUX_DEFAULT`. Try a USB 2 port; some xHCI controllers enumerate late |
 | `Failed to open key file` | initramfs can't see the stick | Confirm `usb_storage uas xhci_pci` in `MODULES`, rerun `mkinitcpio -P` |
 | Boot hangs right after GRUB | hand-added `root=`/`rootflags=` in `/etc/default/grub` | Remove them — `grub-mkconfig` generates both |
 | `No snapshots found. Nothing to do. Abort.` | no snapshot exists yet, or `/.snapshots` unmounted | `findmnt /.snapshots`, then `snapper create`, then `grub-mkconfig` |
@@ -1144,7 +1195,7 @@ grep -c 'rd.luks' /boot/grub/grub.cfg                   # 0
 grep subvolid /etc/fstab                                # no output
 
 # Chain is inside the initramfs
-lsinitcpio -l /boot/initramfs-linux.img | grep -E 'crypttab|cryptsetup@cryptroot'
+grep -o 'rd.luks[^ ]*' /boot/grub/grub.cfg | sort -u
 
 # Everything mounted where it should be
 findmnt /.snapshots /var/log /var/cache /boot
@@ -1163,10 +1214,9 @@ ls /usr/share/wayland-sessions/
 
 Then the real tests, in order:
 
-1. Shut down, **pull the stick**, power on → GRUB loads, then boot dead-ends with no way in.
-2. Stick in, wrong passphrase → no entry.
-3. Stick in, right passphrase → desktop.
-4. From a live ISO with the stick out, try that passphrase against the root partition directly → **fails**. That's the whole thesis, demonstrated.
+1. Shut down, **pull the stick**, power on → GRUB loads, waits 15 seconds, then offers a passphrase prompt nothing can satisfy.
+2. Stick in, power on → straight to the login screen, nothing typed at all.
+3. From a live ISO with the stick out, `luksDump` shows exactly one keyslot, and `cryptsetup open` fails for every passphrase you try → **there is no door**. That's the whole thesis, demonstrated.
 
 ---
 
@@ -1177,7 +1227,7 @@ Then the real tests, in order:
 | 0:00 | Howdy TechHearters — what we're building |
 | 0:00 | The architecture: the stick IS the front door |
 | 0:00 | Partitioning |
-| 0:00 | Building the vault |
+| 0:00 | Building the key stick |
 | 0:00 | LUKS2 with exactly one keyslot |
 | 0:00 | Btrfs subvolumes |
 | 0:00 | pacstrap |
@@ -1193,6 +1243,6 @@ Then the real tests, in order:
 
 ---
 
-**20forbeers.com:1337** — the most active BBS in the world. Come say howdy.
+**[techheart.life](https://techheart.life)** — write-ups, projects and the rest of the channel. Come say howdy.
 
 **TechHeart OUT!**

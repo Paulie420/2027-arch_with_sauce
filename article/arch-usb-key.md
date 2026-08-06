@@ -154,6 +154,6 @@ Read the script before you run it. It's commented throughout and it wipes two di
 
 If it breaks on your hardware, tell me. The log lands on the key stick's second partition, which makes bug reports easy.
 
-**20forbeers.com:1337** — the most active BBS in the world by fsxNet caller count. Come say howdy.
+**[techheart.life](https://techheart.life)** — write-ups, projects and the rest of the channel. Come say howdy.
 
 **TechHeart OUT!**

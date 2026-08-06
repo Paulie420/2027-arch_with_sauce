@@ -12,7 +12,7 @@ On top of that: Btrfs with bootable snapshots in the GRUB menu, one-command roll
 
 ```bash
 # From the official Arch ISO, booted in UEFI mode, as root:
-bash <(curl -sL https://techheart.life/arch)
+curl -fsSL techheart.life/arch | bash
 ```
 
 Then after first boot, **connect to the internet**, log in and run:
@@ -258,6 +258,6 @@ Then the real tests, in order:
 
 ---
 
-**20forbeers.com:1337** — the most active BBS in the world. Come say howdy.
+**[techheart.life](https://techheart.life)** — write-ups, projects and the rest of the channel. Come say howdy.
 
 **TechHeart OUT!**

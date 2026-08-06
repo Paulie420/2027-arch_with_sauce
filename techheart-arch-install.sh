@@ -1197,7 +1197,7 @@ CHROOT
   mkdir -p /mnt/usr/local/bin /mnt/root
   local PI_URL="${REPO_RAW}/techheart-arch-postinstall.sh"
 
-  # If there is no local copy (e.g. `bash <(curl ...)`), fetch it NOW while the
+  # If there is no local copy (e.g. `curl ... | bash`), fetch it NOW while the
   # network is definitely up, rather than hoping it works at first boot.
   if [[ -z $pi_src ]]; then
     info "No local post-install script; fetching it now…"
