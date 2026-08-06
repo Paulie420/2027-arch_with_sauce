@@ -72,8 +72,8 @@ curl -sS -o /dev/null -w '%{http_code} -> %{redirect_url}\n' techheart.life/arch
 # expect: 307 -> https://raw.githubusercontent.com/.../techheart-arch-install.sh
 #         (or 301 -> https://techheart.life/arch first, if you omit the scheme)
 
-curl -fsSL techheart.life/arch | bash -s -- --help
+curl -fsSL techheart.life/arch | head -3
 ```
 
-The second one is the real test: if it prints the installer's flag list, the
-command in the README works exactly as written.
+The second one is the real test: if it prints the script's shebang and banner
+comment, the command in the README works exactly as written.

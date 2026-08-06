@@ -92,45 +92,6 @@ curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main
 > bash th.sh
 > ```
 
-### The fast path: `-y`
-
-Answering twenty questions is fine the first time and tedious the fifth.
-
-```bash
-curl -fsSL techheart.life/arch | bash -s -- -y
-```
-
-> **Flags go after `bash -s --`, not after the URL.** Piping means bash is reading the script from standard input; `-s --` tells it that the words after it are arguments for the *script*, not for bash itself. `… | bash -y` would be bash's own `-y` flag, and bash does not have one — you get `bash: -y: invalid option` and a bash usage dump, which looks like the installer is broken when it is not.
->
-> If that is easy to forget, download the script first. Flags then behave exactly as you would expect, with nothing to remember:
->
-> ```bash
-> curl -fsSL techheart.life/arch -o th.sh
-> bash th.sh -y
-> ```
-
-`-y` (or `--defaults`) takes the default answer to **every question that has one**: timezone from your IP, `en_US.UTF-8`, all the power-user bundles, KDE + Hyprland, Firefox, hibernation on, GPU driver from what `lspci` reports.
-
-It deliberately does **not** answer four things:
-
-| Still asked | Why |
-|---|---|
-| Which two disks | There is no safe default for "which device do I erase" |
-| Your username | A machine full of accounts called `arch` is a mistake, not a default |
-| Your passwords | Obviously |
-| Typing `ERASE` | The last gate before two devices are wiped |
-
-You can supply all four on the command line for a genuinely unattended run:
-
-```bash
-curl -fsSL techheart.life/arch | bash -s -- -y \
-  --disk=/dev/nvme0n1 --key=/dev/sda \
-  --hostname=techheart --username=paul \
-  --password='...' --force
-```
-
-`--force` skips the typed `ERASE`. Every flag: `--help`.
-
 ### After it finishes
 
 The installer offers to power off. Take it. Pull the *Arch installer* stick, leave the *key* stick in, press the power button. A cold start proves the machine boots from its own disk with nothing but the key.
@@ -142,8 +103,6 @@ techheart-postinstall
 ```
 
 It is already in your `PATH`. Run it as **your user**, not root — it calls `sudo` when it needs to, and asks for your password exactly once.
-
-The post-install has the same `-y` flag if you want the whole thing on rails.
 
 ---
 
@@ -627,7 +586,6 @@ nmcli device wifi list                    # what is in range
 
 # ── the whole thing again ───────────────────────────────────────────────
 techheart-postinstall                     # re-runnable, every stage optional
-techheart-postinstall -y                  # take every default
 ```
 
 ---

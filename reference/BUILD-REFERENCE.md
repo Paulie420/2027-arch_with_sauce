@@ -205,7 +205,7 @@ sudo mkinitcpio -P && sudo grub-mkconfig -o /boot/grub/grub.cfg
 Official Arch Linux is **x86_64 only**. The installer detects `uname -m` and:
 
 - **x86_64** — supported and tested. `x86_64-efi` GRUB, `grubx64.efi`, Intel + AMD microcode.
-- **aarch64** — refuses unless you pass `--allow-unsupported-arch`. It will then use `arm64-efi` GRUB, `grubaa64.efi`, and skip microcode, but ARM Arch lives in separate projects (Arch Linux ARM, Arch Linux Ports, Archboot) with different repos and kernel package names. Untested. Expect to debug.
+- **aarch64** — asks you to type CONTINUE before proceeding. It will then use `arm64-efi` GRUB, `grubaa64.efi`, and skip microcode, but ARM Arch lives in separate projects (Arch Linux ARM, Arch Linux Ports, Archboot) with different repos and kernel package names. Untested. Expect to debug.
 - Anything else — refuses.
 
 ---

@@ -10,9 +10,8 @@
 #
 #  Every stage is optional and re-runnable.
 #
-#  Flags:
-#      -y, --defaults    say yes to every question and take every default
-#      --no-hyprland     skip the Hyprland step (useful with -y)
+#  There are no command-line flags. Everything is asked on screen, which is
+#  the only thing that works reliably when the script arrives through a pipe.
 #
 #  techheart.life   |   TechHeart OUT!
 #
@@ -22,51 +21,6 @@ VERSION="3.0"
 REPO_URL="https://github.com/Paulie420/2027-arch_with_sauce"
 LOG="$HOME/techheart-postinstall.log"
 
-TH_YES=0; TH_NO_HYPR=0
-
-# Help text lives here rather than in a sed over "$0": piped into bash, "$0"
-# is "bash", and there is no file to read the flag list back out of.
-usage() {
-  cat <<'USAGE'
-  TechHeart Arch post-install
-
-  Run as your normal user, after first boot, once you are online:
-
-      techheart-postinstall
-
-  Or, if it is not on this machine yet:
-
-      curl -fsSL techheart.life/arch-post | bash
-
-  To pass flags through a pipe, bash needs -s -- first:
-
-      curl -fsSL techheart.life/arch-post | bash -s -- -y
-
-  NOT "| bash -y" — bash reads its own arguments before this script starts.
-  Or download it first, where the flags behave normally:
-
-      curl -fsSL techheart.life/arch-post -o th.sh && bash th.sh -y
-
-  If techheart.life is unreachable, the same file straight from GitHub:
-
-      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-postinstall.sh | bash
-
-  Flags:
-      -y, --defaults    say yes to every question and take every default
-      --no-hyprland     skip the Hyprland step (useful with -y)
-
-  https://github.com/Paulie420/2027-arch_with_sauce
-USAGE
-}
-
-for _a in "$@"; do
-  case $_a in
-    -y|--yes|--defaults) TH_YES=1 ;;
-    --no-hyprland)       TH_NO_HYPR=1 ;;
-    -h|--help) usage; exit 0 ;;
-    *) printf 'Unknown option: %s   (try --help)\n' "$_a" >&2; exit 2 ;;
-  esac
-done
 # Colour goes to the screen; the log gets a clean, greppable copy.
 # Capture TTY state BEFORE the redirect: tee makes stdout a pipe, so a later
 # `[[ -t 1 ]]` is always false and colour would silently disable itself.
@@ -176,11 +130,6 @@ die()  { printf '\n%s\n' "  ${RD}${B}✗ ${R}$*" >&2; printf '%s\n\n' "  ${DIM}L
 
 ask_v() { # ask_v VAR "prompt" [default]
   local __v=$1 __p=$2 __d=${3-} __in
-  if (( TH_YES )) && [[ -n $__d ]]; then
-    printf '%s\n' "${GY}  │${R}  ${OR}?${R} $__p ${DIM}[$__d]${R}: ${GN}${__d}${R} ${DIM}(auto)${R}"
-    printf -v "$__v" '%s' "$__d"
-    return 0
-  fi
   if [[ -n $__d ]]; then
     read -u 3 -rp "${GY}  │${R}  ${OR}?${R} $__p ${DIM}[$__d]${R}: " __in
     __in=${__in:-$__d}
@@ -193,10 +142,6 @@ ask_v() { # ask_v VAR "prompt" [default]
 yn() { # yn "question" [default Y|N]
   local q=$1 d=${2:-Y} a p
   [[ $d == Y ]] && p="Y/n" || p="y/N"
-  if (( TH_YES )); then
-    printf '%s\n' "${GY}  │${R}  ${OR}?${R} $q ${DIM}[$p]${R} ${GN}${d}${R} ${DIM}(auto)${R}"
-    [[ $d == Y ]]; return
-  fi
   read -u 3 -rp "${GY}  │${R}  ${OR}?${R} $q ${DIM}[$p]${R} " a
   a=${a:-$d}
   [[ $a =~ ^[Yy] ]]
@@ -1096,7 +1041,6 @@ if [[ ${DESKTOP:-} == both ]]; then
   info "your own user, after first boot. That is this step."
 fi
 
-(( TH_NO_HYPR )) && HYPR_DEFAULT=SKIP
 if [[ $HYPR_DEFAULT != SKIP ]] && yn "Install a Hyprland desktop alongside KDE?" "$HYPR_DEFAULT"; then
   step "10. HYPRLAND  (final step)"
   say "${B}Everything else is already saved${R} — this is the last step, so it is"

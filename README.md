@@ -43,36 +43,6 @@ techheart-postinstall
 
 Both steps are required. The installer builds the system; the post-install adds snapshots, rollback, themes and Hyprland. It is already in your `PATH`, and your new machine will remind you until you run it.
 
-### In a hurry
-
-```bash
-# take the default answer to every question
-curl -fsSL techheart.life/arch | bash -s -- -y
-```
-
-> Flags go **after `bash -s --`**, not after the URL. Piping means bash reads the
-> script from stdin, and `-s --` is what tells it the rest of the words are
-> arguments for the script rather than for bash.
->
-> `… | bash -y` does **not** work — bash consumes its own arguments before the
-> script starts and rejects `-y` as an invalid bash option. If that is easy to
-> forget, download first and flags behave exactly as you would expect:
->
-> ```bash
-> curl -fsSL techheart.life/arch -o th.sh
-> bash th.sh -y
-> ```
-
-`-y` still asks for the two disks, your username, your passwords, and the typed `ERASE` — there is no safe default for "which device do I wipe". Supply those on the command line too and it runs unattended:
-
-```bash
-curl -fsSL techheart.life/arch | bash -s -- -y \
-  --disk=/dev/nvme0n1 --key=/dev/sda \
-  --hostname=techheart --username=paul --password='...' --force
-```
-
-Full flag list: `--help`.
-
 > `techheart.life/arch` is a redirect to the raw file in this repo — GitHub
 > stays the single source of truth, and `-L` (the `L` in `-fsSL`) follows it.
 > If the site is ever down, the long form works directly:
@@ -155,7 +125,7 @@ bash th.sh
 
 ## Requirements
 
-- UEFI (64-bit), x86_64 — aarch64 is refused unless you pass `--allow-unsupported-arch`, and is untested
+- UEFI (64-bit), x86_64 — aarch64 asks for confirmation and is untested
 - Official Arch Linux ISO
 - **Two** USB sticks: one for the ISO, one to become the key
 - An internet connection

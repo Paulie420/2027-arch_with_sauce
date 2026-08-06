@@ -25,29 +25,10 @@
 #  techheart.life/arch is a redirect to the raw file on GitHub, which is the
 #  single source of truth; -L is what follows it. Prompts are read from
 #  /dev/tty on FD 3, never from stdin, which is what makes the pipe safe:
-#  stdin is this script's own source. To pass flags through the pipe, bash
-#  needs -s -- first:
+#  stdin is this script's own source.
 #
-#      curl -fsSL techheart.life/arch | bash -s -- -y
-#
-#  NOT "| bash -y": bash consumes its own arguments before this script runs,
-#  so -y would be read as a bash option and rejected. Downloading first
-#  (curl -o th.sh && bash th.sh -y) avoids the whole question.
-#
-#  Flags:
-#      -y, --defaults       take the default answer to every question that has
-#                           one. You still choose the two disks, the username
-#                           and the passwords, and you still type ERASE.
-#      --disk=/dev/X        preselect the internal disk
-#      --key=/dev/Y         preselect the key stick
-#      --hostname=NAME      preselect the hostname
-#      --username=NAME      preselect the username
-#      --password=PASS      set BOTH passwords (root and user)
-#      --root-password=PASS set the root password separately
-#      --force              skip the typed ERASE confirmation
-#      --no-pdf             do not fetch the PDF guide onto the desktop
-#
-#      -y with all of the above is a fully unattended install.
+#  There are no command-line flags. Everything is asked on screen, which is
+#  the only thing that works reliably when the script arrives through a pipe.
 #
 #  techheart.life   |   TechHeart OUT!
 #
@@ -69,77 +50,6 @@ KEYLABEL="THKEY"
 DATALABEL="THDATA"
 KEYFILE_NAME="crypto_keyfile.bin"
 LOG="/tmp/techheart-install.log"
-
-# ── command line ────────────────────────────────────────────────────────────
-# Parsed before anything prints, so --defaults can change what the first
-# screen says. Unknown flags are fatal rather than ignored: a typo in an
-# unattended run must not silently turn into an interactive prompt at 3am.
-TH_YES=0; TH_FORCE=0; TH_PDF=1; TH_ALLOW_ARCH=0
-PRE_DISK=""; PRE_KEY=""; PRE_HOST=""; PRE_USER=""; PRE_PASS=""; PRE_ROOTPASS=""
-
-# Help text lives here, not in a sed over "$0". Piped into bash, "$0" is
-# "bash" — reading the flag list back out of the file only works when there
-# IS a file, which is exactly the case `curl | bash` does not have.
-usage() {
-  cat <<'USAGE'
-  TechHeart Arch installer
-
-  Run from the official Arch ISO, as root, in UEFI mode:
-
-      curl -fsSL techheart.life/arch | bash
-
-  To pass flags through a pipe, bash needs -s -- first:
-
-      curl -fsSL techheart.life/arch | bash -s -- -y
-
-  NOT "| bash -y" — bash reads its own arguments before this script starts,
-  and would reject -y as an invalid bash option. If that is easy to forget,
-  download it first and the flags behave normally:
-
-      curl -fsSL techheart.life/arch -o th.sh
-      bash th.sh -y
-
-  If techheart.life is unreachable, the same file straight from GitHub:
-
-      curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-install.sh | bash
-
-  Flags:
-      -y, --defaults       take the default answer to every question that has
-                           one. You still choose the two disks, the username
-                           and the passwords, and you still type ERASE.
-      --disk=/dev/X        preselect the internal disk
-      --key=/dev/Y         preselect the key stick
-      --hostname=NAME      preselect the hostname
-      --username=NAME      preselect the username
-      --password=PASS      set BOTH passwords (root and user)
-      --root-password=PASS set the root password separately
-      --force              skip the typed ERASE confirmation
-      --no-pdf             do not fetch the PDF guide onto the desktop
-      --allow-unsupported-arch   proceed on aarch64 (untested)
-
-      -y with all of the above is a fully unattended install.
-
-  https://github.com/Paulie420/2027-arch_with_sauce
-USAGE
-}
-
-for _a in "$@"; do
-  case $_a in
-    -y|--defaults|--yes)        TH_YES=1 ;;
-    --force)                    TH_FORCE=1 ;;
-    --no-pdf)                   TH_PDF=0 ;;
-    --allow-unsupported-arch)   TH_ALLOW_ARCH=1 ;;
-    --disk=*)                   PRE_DISK=${_a#*=} ;;
-    --key=*)                    PRE_KEY=${_a#*=} ;;
-    --hostname=*)               PRE_HOST=${_a#*=} ;;
-    --username=*)               PRE_USER=${_a#*=} ;;
-    --password=*)               PRE_PASS=${_a#*=} ;;
-    --root-password=*)          PRE_ROOTPASS=${_a#*=} ;;
-    -h|--help) usage; exit 0 ;;
-    *) printf 'Unknown option: %s   (try --help)\n' "$_a" >&2; exit 2 ;;
-  esac
-done
-[[ -n $PRE_PASS && -z $PRE_ROOTPASS ]] && PRE_ROOTPASS="$PRE_PASS"
 
 # Decide about colour BEFORE touching stdout. The tee redirect below replaces
 # stdout with a pipe, so any `[[ -t 1 ]]` test after it is always false — which
@@ -328,16 +238,12 @@ die()   { printf '\n%s\n' "  ${RD}${B}┌─ FATAL ─────────�
 trap 'die "Aborted on line $LINENO. See the log for the last command."' ERR
 
 pause() {
-  (( TH_YES )) && { printf '%s\n' "  ${DIM}--defaults: starting…${R}"; return 0; }
   printf '%s' "  ${DIM}Press any key to begin…${R}"; read -u 3 -rsn1 _; echo
 }
 
 # A laptop console is ~25 lines. Anything longer scrolls the top away before
 # it can be read, so long screens are broken into pages the user releases.
 more() {
-  # The closing screens are the one place --defaults still stops: they carry
-  # the recovery information, and scrolling it past an unattended run would
-  # defeat the point of printing it.
   printf '\n%s' "  ${OR}${B}[ MORE ]${R} ${DIM}press any key…${R}"
   read -u 3 -rsn1 _ 2>/dev/null || true
   printf '\r\033[K'
@@ -345,13 +251,6 @@ more() {
 
 ask() { # ask VAR "prompt" [default]
   local __v=$1 __p=$2 __d=${3-} __in
-  # --defaults answers anything that HAS a default. It still prints the
-  # question and the answer, so the transcript reads the same on video.
-  if (( TH_YES )) && [[ -n $__d ]]; then
-    printf '%s\n' "  ${OR}?${R} $__p ${DIM}[$__d]${R}: ${GN}${__d}${R} ${DIM}(auto)${R}"
-    printf -v "$__v" '%s' "$__d"
-    return 0
-  fi
   if [[ -n $__d ]]; then
     read -u 3 -rp "  ${OR}?${R} $__p ${DIM}[$__d]${R}: " __in
     __in=${__in:-$__d}
@@ -367,25 +266,12 @@ ask() { # ask VAR "prompt" [default]
 
 ask_opt() { # ask_opt VAR "prompt"   (blank answer allowed)
   local __v=$1 __p=$2 __in
-  if (( TH_YES )); then
-    printf '%s\n' "  ${OR}?${R} $__p ${DIM}(blank = none)${R}: ${DIM}(auto: none)${R}"
-    printf -v "$__v" '%s' ""
-    return 0
-  fi
   read -u 3 -rp "  ${OR}?${R} $__p ${DIM}(blank = none)${R}: " __in || __in=""
   printf -v "$__v" '%s' "$__in"
 }
 
-ask_secret() { # ask_secret VAR "label" [preset]
-  local __v=$1 __l=$2 __preset=${3-} a b
-  # A password supplied on the command line is used as-is; there is nothing to
-  # confirm against, so the double-entry check is skipped for it.
-  if [[ -n $__preset ]]; then
-    [[ ${#__preset} -ge 6 ]] || die "Password given on the command line is under 6 characters."
-    printf '%s\n' "  ${OR}?${R} $__l: ${DIM}(taken from the command line)${R}"
-    printf -v "$__v" '%s' "$__preset"
-    return 0
-  fi
+ask_secret() { # ask_secret VAR "label"
+  local __v=$1 __l=$2 a b
   while :; do
     read -u 3 -rsp "  ${OR}?${R} $__l: " a; echo
     read -u 3 -rsp "  ${OR}?${R} $__l (again): " b; echo
@@ -399,12 +285,7 @@ ask_secret() { # ask_secret VAR "label" [preset]
 
 confirm_typed() { # confirm_typed WORD "prompt"
   local w=$1 p=$2 in
-  # --defaults does NOT cover this one. Everything else is a preference;
-  # this is the gate in front of erasing two devices. --force is explicit.
-  if (( TH_FORCE )); then
-    printf '%s\n' "  ${RD}${B}!${R} $p  ${YL}--force given — proceeding.${R}"
-    return 0
-  fi
+  # The gate in front of erasing two devices. Always typed, never skippable.
   read -u 3 -rp "  ${RD}${B}!${R} $p  Type ${B}${w}${R} to proceed: " in
   [[ $in == "$w" ]]
 }
@@ -437,7 +318,9 @@ preflight() {
       info "and boot behaviour differ between ARM Arch projects."
       info "Expect to debug. Do not run this on a machine holding real data."
       echo
-      (( TH_ALLOW_ARCH )) || die "Refusing to continue on aarch64 without --allow-unsupported-arch"
+      # Opt-in, but asked on screen now that there are no flags to opt in with.
+      confirm_typed "CONTINUE" "aarch64 is untested." \
+        || die "Stopping on aarch64. Nothing has been changed."
       warn "Continuing on aarch64 at your request."
       ;;
     *)
@@ -500,29 +383,12 @@ enumerate_disks_fallback() {
   done < <(lsblk -dno NAME,SIZE,RM,MODEL -e 7,11)
 }
 
-pick_device() { # pick_device VAR "title" "hint" [preselected /dev node]
-  local __v=$1 title=$2 hint=$3 pre=${4-}
+pick_device() { # pick_device VAR "title" "hint"
+  local __v=$1 title=$2 hint=$3
   local -a rows=()
   mapfile -t rows < <(enumerate_disks)
   (( ${#rows[@]} )) || mapfile -t rows < <(enumerate_disks_fallback)
   (( ${#rows[@]} )) || die "No usable block devices found."
-
-  # --disk= / --key= skip the menu entirely, but only after proving the node
-  # is a real whole disk. A typo here would otherwise erase the wrong device.
-  if [[ -n $pre ]]; then
-    [[ -b $pre ]] || die "--disk/--key: ${pre} is not a block device."
-    local prow="" row byid node size model rm
-    for row in "${rows[@]}"; do [[ $row == *"|${pre}|"* ]] && prow=$row; done
-    [[ -n $prow ]] || die "--disk/--key: ${pre} is not a whole disk this installer can use."
-    IFS='|' read -r byid node size model rm <<<"$prow"
-    say "${B}${title}${R}"
-    ok "Preselected: ${node}  ${DIM}${size}  ${model}${R}"
-    printf -v "$__v" '%s' "$node"
-    printf -v "${__v}_BYID"  '%s' "$byid"
-    printf -v "${__v}_SIZE"  '%s' "$size"
-    printf -v "${__v}_MODEL" '%s' "$model"
-    return 0
-  fi
 
   echo
   say "${B}${title}${R}"
@@ -567,10 +433,10 @@ select_devices() {
   warn "Both selected devices will be COMPLETELY ERASED."
 
   pick_device DISK "① THE INTERNAL DISK  (Arch goes here)" \
-    "Usually the largest, non-removable device." "$PRE_DISK"
+    "Usually the largest, non-removable device."
 
   pick_device USB  "② THE KEY STICK  (holds the unlock key)" \
-    "A small removable device. NOT the stick you booted this ISO from." "$PRE_KEY"
+    "A small removable device. NOT the stick you booted this ISO from."
 
   [[ $DISK != "$USB" ]] || die "You picked the same device twice."
 
@@ -596,25 +462,16 @@ select_devices() {
 gather_config() {
   step "SYSTEM CONFIGURATION"
 
-  if [[ -n $PRE_HOST ]]; then
-    HOSTNAME_=$PRE_HOST; ok "Hostname: ${HOSTNAME_} ${DIM}(command line)${R}"
-  else
-    ask HOSTNAME_ "Hostname" "techheart"
-  fi
+  ask HOSTNAME_ "Hostname" "techheart"
   [[ $HOSTNAME_ =~ ^[a-zA-Z0-9-]+$ ]] || die "Hostname may only contain letters, digits and hyphens."
 
-  # Username has no safe default — a machine full of accounts called "arch"
-  # is not a default, it is a mistake. --username= is the unattended route.
-  if [[ -n $PRE_USER ]]; then
-    USERNAME_=$PRE_USER; ok "Username: ${USERNAME_} ${DIM}(command line)${R}"
-    [[ $USERNAME_ =~ ^[a-z_][a-z0-9_-]*$ ]] || die "--username: invalid Linux user name."
-  else
-    while :; do
-      ask USERNAME_ "Username"
-      [[ $USERNAME_ =~ ^[a-z_][a-z0-9_-]*$ ]] && break
-      warn "Lowercase letters, digits, hyphen and underscore only; must not start with a digit."
-    done
-  fi
+  # Username has no default — a machine full of accounts called "arch" is not
+  # a default, it is a mistake.
+  while :; do
+    ask USERNAME_ "Username"
+    [[ $USERNAME_ =~ ^[a-z_][a-z0-9_-]*$ ]] && break
+    warn "Lowercase letters, digits, hyphen and underscore only; must not start with a digit."
+  done
 
   local guess; guess=$(curl -fsS --max-time 5 https://ipapi.co/timezone 2>/dev/null || echo "America/Los_Angeles")
   [[ -f /usr/share/zoneinfo/$guess ]] || guess="UTC"
@@ -636,8 +493,8 @@ gather_config() {
   info "There is NO disk passphrase in this design — the USB stick is the key."
   info "These are ordinary login passwords."
   echo
-  ask_secret ROOT_PASS  "Root password"              "$PRE_ROOTPASS"
-  ask_secret USER_PASS  "Password for ${USERNAME_}"  "$PRE_PASS"
+  ask_secret ROOT_PASS  "Root password"
+  ask_secret USER_PASS  "Password for ${USERNAME_}"
 
   # ── GPU ──
   step "GRAPHICS"
@@ -1632,7 +1489,7 @@ CFG
   # Fetched now, while the ISO's network is definitely up, rather than left
   # as a link the user has to go and find on a machine that may not have
   # Wi-Fi yet. A local copy next to the installer wins over the download.
-  if (( TH_PDF )); then
+  if true; then
     local udir="/mnt/home/${USERNAME_}/Desktop"
     mkdir -p "$udir"
     local got=0 gsrc="" gd
@@ -2088,15 +1945,6 @@ main() {
   written until you type ERASE.
 
 INTRO
-  if (( TH_YES )); then
-    printf '%s\n' "  ${GN}${B}--defaults is on.${R} Every question that has a sensible default is"
-    printf '%s\n' "  answered for you. You still pick the two disks, the username and the"
-    printf '%s\n' "  passwords, and you still type ERASE before anything is written."
-  else
-    printf '%s\n' "  ${DIM}In a hurry? Re-run with ${R}${B}-y${R}${DIM} (or --defaults) to take the default"
-    printf '%s\n' "  ${DIM}answer to every question. Full flag list: ${R}${B}--help${R}"
-  fi
-  echo
   pause
   preflight
   select_devices
