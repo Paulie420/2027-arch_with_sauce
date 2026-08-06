@@ -53,6 +53,15 @@ curl -fsSL techheart.life/arch | bash -s -- -y
 > Flags go **after `bash -s --`**, not after the URL. Piping means bash reads the
 > script from stdin, and `-s --` is what tells it the rest of the words are
 > arguments for the script rather than for bash.
+>
+> `… | bash -y` does **not** work — bash consumes its own arguments before the
+> script starts and rejects `-y` as an invalid bash option. If that is easy to
+> forget, download first and flags behave exactly as you would expect:
+>
+> ```bash
+> curl -fsSL techheart.life/arch -o th.sh
+> bash th.sh -y
+> ```
 
 `-y` still asks for the two disks, your username, your passwords, and the typed `ERASE` — there is no safe default for "which device do I wipe". Supply those on the command line too and it runs unattended:
 

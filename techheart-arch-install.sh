@@ -30,6 +30,10 @@
 #
 #      curl -fsSL techheart.life/arch | bash -s -- -y
 #
+#  NOT "| bash -y": bash consumes its own arguments before this script runs,
+#  so -y would be read as a bash option and rejected. Downloading first
+#  (curl -o th.sh && bash th.sh -y) avoids the whole question.
+#
 #  Flags:
 #      -y, --defaults       take the default answer to every question that has
 #                           one. You still choose the two disks, the username
@@ -87,6 +91,13 @@ usage() {
   To pass flags through a pipe, bash needs -s -- first:
 
       curl -fsSL techheart.life/arch | bash -s -- -y
+
+  NOT "| bash -y" — bash reads its own arguments before this script starts,
+  and would reject -y as an invalid bash option. If that is easy to forget,
+  download it first and the flags behave normally:
+
+      curl -fsSL techheart.life/arch -o th.sh
+      bash th.sh -y
 
   If techheart.life is unreachable, the same file straight from GitHub:
 

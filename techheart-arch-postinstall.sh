@@ -42,6 +42,11 @@ usage() {
 
       curl -fsSL techheart.life/arch-post | bash -s -- -y
 
+  NOT "| bash -y" — bash reads its own arguments before this script starts.
+  Or download it first, where the flags behave normally:
+
+      curl -fsSL techheart.life/arch-post -o th.sh && bash th.sh -y
+
   If techheart.life is unreachable, the same file straight from GitHub:
 
       curl -fsSL https://raw.githubusercontent.com/Paulie420/2027-arch_with_sauce/main/techheart-arch-postinstall.sh | bash

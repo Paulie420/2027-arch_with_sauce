@@ -100,7 +100,14 @@ Answering twenty questions is fine the first time and tedious the fifth.
 curl -fsSL techheart.life/arch | bash -s -- -y
 ```
 
-> **Flags go after `bash -s --`, not after the URL.** Piping means bash is reading the script from standard input; `-s --` tells it that the words after it are arguments for the *script*, not for bash itself. `… | bash -y` would be bash's own `-y` flag, and bash does not have one.
+> **Flags go after `bash -s --`, not after the URL.** Piping means bash is reading the script from standard input; `-s --` tells it that the words after it are arguments for the *script*, not for bash itself. `… | bash -y` would be bash's own `-y` flag, and bash does not have one — you get `bash: -y: invalid option` and a bash usage dump, which looks like the installer is broken when it is not.
+>
+> If that is easy to forget, download the script first. Flags then behave exactly as you would expect, with nothing to remember:
+>
+> ```bash
+> curl -fsSL techheart.life/arch -o th.sh
+> bash th.sh -y
+> ```
 
 `-y` (or `--defaults`) takes the default answer to **every question that has one**: timezone from your IP, `en_US.UTF-8`, all the power-user bundles, KDE + Hyprland, Firefox, hibernation on, GPU driver from what `lspci` reports.
 
