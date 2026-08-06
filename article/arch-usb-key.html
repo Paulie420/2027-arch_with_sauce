@@ -1,0 +1,88 @@
+<p>Howdy TechHearters.</p>
+<p>Here's the pitch: a laptop that will not boot without a specific USB stick in it. Not &quot;asks for a password as well.&quot; Not &quot;falls back to a passphrase.&quot; <strong>There is no passphrase.</strong> The encrypted disk has exactly one keyslot, and the key that fits it is 4096 random bytes living on a stick on my keyring.</p>
+<p>Pull the stick, and the machine is a very expensive brick.</p>
+<p>Put it back in, and it boots silently to the login screen — no typing at all.</p>
+<p>That's <code>techheart-arch-install.sh</code>, and it also gives you Btrfs snapshots you can boot from the GRUB menu, one-command rollback, hibernation into encrypted swap, KDE Plasma, and your pick of Hyprland setups. Free, open, run it yourself.</p>
+<hr>
+<h2 id="why-bother" class="scroll-mt-24">Why bother?</h2>
+<p>Full-disk encryption on a laptop is table stakes. But the usual setup has a passphrase, and a passphrase is something you type — into a machine, at an airport, over a shoulder, into a keylogger.</p>
+<p>A keyfile on removable media changes the shape of the problem. The thing that unlocks your disk is a physical object you control. Someone who steals the laptop gets a LUKS2 container with argon2id key derivation and no door.</p>
+<p>And the demo is <em>satisfying</em>. Pull the stick, boot, and watch it beg for a password that cannot exist.</p>
+<hr>
+<h2 id="how-it-actually-works" class="scroll-mt-24">How it actually works</h2>
+<p>Three moving parts.</p>
+<p><strong>1. The disk gets exactly one keyslot.</strong></p>
+<p><code>cryptsetup luksFormat</code> is handed only a keyfile — no passphrase is ever prompted for, so no passphrase keyslot is ever created:</p>
+<pre><code class="language-bash">cryptsetup luksFormat --type luks2 \
+  --cipher aes-xts-plain64 --key-size 512 --hash sha512 --pbkdf argon2id \
+  --batch-mode --key-file /run/keymnt/crypto_keyfile.bin /dev/nvme0n1p2
+</code></pre>
+<p>Check it any time:</p>
+<pre><code class="language-bash">cryptsetup luksDump /dev/nvme0n1p2 | grep -A2 '^Keyslots:'
+</code></pre>
+<p>Slot 0, and nothing else.</p>
+<p><strong>2. The initramfs mounts the stick and reads the key off it.</strong></p>
+<p>One line on the kernel command line does the whole job:</p>
+<pre><code>rd.luks.key=&lt;UUID&gt;=/crypto_keyfile.bin:LABEL=THKEY
+</code></pre>
+<p>That <code>:LABEL=THKEY</code> suffix is the interesting bit. It tells systemd's cryptsetup generator to mount the filesystem labelled <code>THKEY</code> <em>first</em>, then read <code>/crypto_keyfile.bin</code> off it, then unlock. This isn't a clever hack — it's the example in systemd's own manual.</p>
+<p>Using a <strong>label</strong> instead of a UUID is a deliberate choice: any stick labelled <code>THKEY</code> carrying that file will boot the machine. Spare keys become a four-minute job instead of a single point of failure.</p>
+<p><strong>3. If the stick is missing, it fails closed.</strong></p>
+<p>The initramfs waits 15 seconds, then offers a passphrase prompt. Type anything you like. There is nothing behind it.</p>
+<hr>
+<h2 id="the-part-nobody-tells-you" class="scroll-mt-24">The part nobody tells you</h2>
+<p><strong>Pulling the stick out of a running machine does nothing.</strong></p>
+<p>Once the disk is unlocked, the key lives in kernel memory. Your machine stays fully decrypted through screen locks, user switching and suspend-to-RAM. The stick is required to <em>start</em> the system, not to keep it safe while it's running.</p>
+<p>If you want the data actually protected, power off — or hibernate. And hibernation here is the <em>safer</em> sleep mode, which surprises people: the swapfile lives inside the encrypted volume, so the hibernation image is encrypted too, and resuming needs the key stick exactly like booting does. Suspend-to-RAM keeps the key live in memory. Hibernate doesn't.</p>
+<hr>
+<h2 id="snapshots-you-can-boot-into" class="scroll-mt-24">Snapshots you can boot into</h2>
+<p>Arch breaks sometimes. That's the deal.</p>
+<p>The setup puts root on Btrfs with subvolumes, wires up snapper and snap-pac so <strong>every pacman transaction</strong> gets a before-and-after snapshot, and hooks grub-btrfs so those snapshots show up as bootable GRUB entries.</p>
+<p>Update eats your desktop? Reboot, pick yesterday's snapshot from the menu, confirm it's good, and commit the rollback with one command.</p>
+<p>Three details make or break this, and I got all three wrong before I got them right:</p>
+<ul>
+<li><code>/var/log</code> and <code>/var/cache</code> must be <strong>outside</strong> snapshots. Snapshots boot read-only over an overlayfs, and a system that can't write its logs face-plants on startup.</li>
+<li>grub-btrfs needs <code>GRUB_BTRFS_OVERRIDE_BOOT_PARTITION_DETECTION=&quot;true&quot;</code> when <code>/boot</code> is a separate partition, or it silently generates an empty menu.</li>
+<li><code>genfstab</code> writes <code>subvolid=</code> alongside <code>subvol=</code>, which pins a <em>numeric</em> subvolume. Rollback creates a new one. Leave <code>subvolid</code> in and your rollback reports success and changes absolutely nothing.</li>
+</ul>
+<p>Keeping <code>@cache</code> outside snapshots has a second payoff: your pacman package cache survives a rollback, so if you roll back across a kernel update you can reinstall the matching kernel from disk instead of hunting for it.</p>
+<hr>
+<h2 id="just-run-it" class="scroll-mt-24">Just run it</h2>
+<p>From the official Arch ISO, booted UEFI, with networking up:</p>
+<pre><code class="language-bash">curl -fsSL techheart.life/arch | bash
+</code></pre>
+<p>There are no flags to learn and nothing to configure first. It asks everything up front — disks, hostname, timezone, GPU, browser, desktop, hibernation, package bundles — shows you a full summary, and writes <strong>nothing</strong> until you type <code>ERASE</code>.</p>
+<p>Devices are listed by serial-number ID rather than <code>/dev/sdX</code>, because those letters shuffle between boots and that's how people wipe the wrong disk. Ventoy sticks get flagged in red. Ask me how I know.</p>
+<p>You won't need to reconnect to Wi-Fi, either. Whatever you joined with <code>iwctl</code> in the live ISO gets copied into the installed system as a NetworkManager profile, so the new machine is online the moment it boots. Small thing. It's also the difference between finishing the setup and putting it off until the weekend.</p>
+<p>After first boot, run:</p>
+<pre><code class="language-bash">techheart-postinstall
+</code></pre>
+<p>It's already in your <code>PATH</code>, and the machine nags you until you run it — a banner in every terminal you open, a message on the console login, and a window a few seconds into the desktop. All of them switch off together the moment it finishes.</p>
+<p>That step does snapshots, rollback tooling, Plymouth, GRUB theming, KDE themes, SDDM themes, generated wallpapers, and your choice of Hyprland rice — HyDE, ML4W, end-4, or plain. It asks for your password exactly <strong>once</strong>, at the top, and reuses it. Browsers you picked during the install are already queued, so it doesn't ask you twice.</p>
+<hr>
+<h2 id="things-it-does-that-i-wish-more-installers-did" class="scroll-mt-24">Things it does that I wish more installers did</h2>
+<ul>
+<li><strong>Validates every package name against the repos before touching a disk.</strong> A typo shouldn't surface 40 packages into an install.</li>
+<li><strong>Proves the key works before building anything on top of it.</strong> Format, verify the round trip, count the keyslots, <em>then</em> make a filesystem.</li>
+<li><strong>Checks the unlock chain actually landed in the initramfs.</strong> A missing <code>ext4</code> module looks exactly like a wrong key — and the check accounts for drivers built into the kernel rather than shipped as modules, which is a false-failure I shipped once and had to go back and fix.</li>
+<li><strong>Writes a recovery card to the stick's second partition</strong>, readable from any machine without decrypting anything, containing your real UUIDs and the exact commands to chroot in.</li>
+<li><strong>Leaves everything mounted when it fails</strong>, and tells you the cleanup commands.</li>
+<li><strong>Actually applies the themes it installs.</strong> This one I got wrong first: the post-install used to install a pile of theme packages and then print &quot;now go and enable these in System Settings&quot;, which looks identical to a script that did nothing. It now generates the Plasma colour scheme itself and applies the lot — colours, icons, cursors, widget style, GTK — then prints what it <em>actually</em> set, not what it installed.</li>
+<li><strong>Builds the wallpapers as Plasma wallpaper packages</strong>, because loose PNGs dropped in <code>/usr/share/wallpapers</code> never show up in KDE's picker. That's why the first version's wallpapers were invisible.</li>
+</ul>
+<hr>
+<h2 id="fair-warnings" class="scroll-mt-24">Fair warnings</h2>
+<p><strong>Lose every copy of the keyfile and your data is gone.</strong> Permanently. There is no passphrase, no recovery question, no support line. The script writes a recovery card telling you how to make spares. Make one the same day. Put it in a drawer.</p>
+<p><strong>The keyfile is plaintext on the stick.</strong> Someone who steals the laptop <em>and</em> the stick has everything. Keep them apart. This protects against disk theft, resale, RMA, and laptop-alone seizure — not against losing the bag with both in it.</p>
+<p><strong>x86_64 only.</strong> Official Arch is x86_64. The installer detects your architecture; on aarch64 it explains what will differ and makes you type <code>CONTINUE</code> before it will go on, because half-supporting an untested architecture on a script that wipes disks is worse than declining. Anything else, it refuses outright.</p>
+<hr>
+<h2 id="get-it" class="scroll-mt-24">Get it</h2>
+<ul>
+<li>Installer + post-install: <strong><a href="https://github.com/Paulie420/2027-arch_with_sauce">github.com/Paulie420/2027-arch_with_sauce</a></strong></li>
+<li>One-liner: <code>curl -fsSL techheart.life/arch | bash</code></li>
+<li>The owner's manual (PDF): <a href="https://techheart.life/arch/guide">techheart.life/arch/guide</a></li>
+</ul>
+<p>Read the script before you run it. It's commented throughout and it wipes two disks — you should want to know what it does. I'd say that about anyone's install script, including mine.</p>
+<p>If it breaks on your hardware, tell me. The log lands on the key stick's second partition, which makes bug reports easy.</p>
+<p><strong><a href="https://techheart.life">techheart.life</a></strong> — write-ups, projects and the rest of the channel. Come say howdy.</p>
+<p><strong>TechHeart OUT!</strong></p>

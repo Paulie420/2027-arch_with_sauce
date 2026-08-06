@@ -7,3 +7,5 @@ __pycache__/
 
 # the old drafts, kept locally only
 old_install/
+
+# generated from arch-usb-key.md by article/build-html.mjs
