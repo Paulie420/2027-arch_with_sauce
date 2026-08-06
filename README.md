@@ -110,7 +110,7 @@ bash th.sh
 - SDDM login theme — Catppuccin, Sugar Candy, Astronaut, Corners
 
 **Desktop**
-- KDE Plasma, optionally alongside Hyprland (HyDE / ML4W / end-4 / plain)
+- KDE Plasma, optionally alongside Hyprland (ML4W, or plain)
 - Catppuccin, Nordic, Dracula, Tokyo Night or Gruvbox
 - Generated wallpapers, packaged so they actually appear in KDE's picker
 

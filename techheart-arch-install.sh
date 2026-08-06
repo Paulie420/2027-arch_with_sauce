@@ -528,7 +528,7 @@ gather_config() {
   say "3) Minimal (no desktop)"
   echo
   info "KDE is installed now. Hyprland is installed AFTER first boot by the"
-  info "post-install script, which offers HyDE, ML4W or end-4. Those must run"
+  info "post-install script, which installs ML4W. That must run"
   info "as your own user after boot. Picking 2 pre-selects Hyprland there."
   local dd; ask dd "Choose 1-3" "2"
   case $dd in

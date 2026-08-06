@@ -1019,19 +1019,26 @@ paru -S kvantum-theme-catppuccin-git
 
 **System Settings → Colors & Themes** → apply Catppuccin Mocha (global theme, icons, cursors), then set Kvantum as the application style.
 
-### Hyprland — JaKooLit's rice
+### Hyprland — ML4W
+
+This is what the post-install script uses, and the only rice that installed
+cleanly end to end on real hardware. HyDE and end-4 were both tried and both
+broke somewhere; they are a `git clone` away if you want to experiment, but
+they are not the documented path.
 
 ```bash
-git clone --depth=1 https://github.com/JaKooLit/Arch-Hyprland.git ~/Arch-Hyprland
-cd ~/Arch-Hyprland
-chmod +x install.sh
-./install.sh
+curl -fsSL https://ml4w.com/os/stable -o /tmp/ml4w-install.sh
+head -1 /tmp/ml4w-install.sh          # sanity-check it is a script, not a 403 page
+bash /tmp/ml4w-install.sh
 ```
 
 **Prompts worth narrating:**
-- **SDDM: NO.** We already have it. Say **YES** to the SDDM *theme* if you want JaKooLit's login screen over Breeze.
+- **SDDM: NO.** We already have it, themed in Part 18/19.
 - **NVIDIA: YES** if applicable — it handles `nvidia_drm.modeset=1` and the DRM bits.
-- Let it install its fonts, wallpapers, and `wallust` dynamic theming.
+- Let it install its fonts, wallpapers and settings apps.
+
+ML4W leaves the GRUB, Plymouth and SDDM themes alone — it only adds the
+Hyprland session, so the KDE desktop you just themed is untouched.
 
 ```bash
 ls /usr/share/wayland-sessions/     # plasma + hyprland both registered

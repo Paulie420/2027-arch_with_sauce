@@ -369,11 +369,13 @@ The post-install generates four wallpapers matching whichever theme you chose. T
 
 ### Hyprland
 
-The post-install offers HyDE, ML4W, end-4, or plain Hyprland. It runs **last**, deliberately: those installers offer to reboot when they finish, and by that point everything else is already saved, so accepting is safe.
+The post-install offers ML4W, or plain Hyprland. It runs **last**, deliberately: the ML4W installer offers to reboot when it finishes, and by that point everything else is already saved, so accepting is safe.
+
+HyDE and end-4 were offered in earlier versions and were removed on purpose. Tested on real hardware, ML4W was the only one that installed cleanly end to end — and three rices where two half-work is not more choice, it is three ways to end up with a broken desktop. Both are still a `git clone` away if you want them.
 
 After installing, log out and pick Hyprland from the session menu at the login screen (bottom-left on most SDDM themes). **KDE is still there** — the two coexist, and you pick per login.
 
-> **Careful:** HyDE manages GRUB and SDDM itself, so it may replace the themes you chose earlier in the same run. That is expected, not a failure.
+> ML4W leaves the GRUB, Plymouth and SDDM themes you chose earlier alone — it only adds the Hyprland session. Your KDE desktop is untouched and still there at the login screen.
 
 ---
 

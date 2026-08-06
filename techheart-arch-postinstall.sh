@@ -6,7 +6,7 @@
 #  Sets up: snapper + snap-pac + grub-btrfs (bootable snapshots in the GRUB
 #  menu), one-command rollback, a Plymouth boot splash, the DedSec GRUB
 #  theme, an SDDM login theme, KDE theming + wallpapers, and a choice of
-#  Hyprland setups (HyDE, ML4W, end-4).
+#  the ML4W Hyprland desktop alongside KDE.
 #
 #  Every stage is optional and re-runnable.
 #
@@ -179,6 +179,15 @@ TH_SUDO_PID=$!
 # Also drop the ticket on the way out, so a walked-away-from terminal is not
 # left with passwordless sudo for the next five minutes.
 trap 'kill "$TH_SUDO_PID" 2>/dev/null || true; sudo -k 2>/dev/null || true' EXIT
+
+# set -e used to kill this script silently: the terminal just returned to a
+# prompt part-way through and everything downstream — including the completion
+# marker — was skipped, so the machine still thought it was unconfigured. Say
+# so loudly instead, and point at the marker, which is the thing that matters.
+trap 'rc=$?; printf "\n  \033[38;2;244;63;94m\033[1m✗ Stopped unexpectedly\033[0m at line ${LINENO} (exit ${rc}).\n"; \
+      printf "  The command was: %s\n" "${BASH_COMMAND}"; \
+      printf "  Log: %s\n" "${LOG}"; \
+      printf "  Re-running techheart-postinstall is safe — every stage is re-runnable.\n\n"' ERR
 
 # ─────────────────────────────────────────────────────── 1. sanity + AUR helper ──
 step "1. CHECKS"
@@ -741,7 +750,7 @@ if pacman -Qq sddm >/dev/null 2>&1 && yn "Theme the SDDM login screen?"; then
       # that was just created.
       if [[ -z $sddm_theme ]]; then
         sddm_theme=$(find /usr/share/sddm/themes -maxdepth 1 -mindepth 1 -type d \
-                       -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+                       -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2- || true)
         [[ -n $sddm_theme ]] && info "Package file list was empty; using newest theme dir: ${sddm_theme}"
       fi
     else
@@ -856,7 +865,7 @@ META
         # nothing changed" problem this whole pass is about. The swirl is the
         # nicest of the four; fall back to whichever package exists.
         WPSET="$KDEWP/TechHeart-${THEME_NAME}-swirl"
-        [[ -d $WPSET ]] || WPSET=$(find "$KDEWP" -maxdepth 1 -name 'TechHeart-*' -type d | head -1)
+        [[ -d $WPSET ]] || WPSET=$(find "$KDEWP" -maxdepth 1 -name 'TechHeart-*' -type d 2>/dev/null | head -1 || true)
         if [[ -n $WPSET && -d $WPSET ]] && command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
           if plasma-apply-wallpaperimage "$WPSET" >/dev/null 2>&1; then
             ok "Wallpaper set: $(basename "$WPSET")"
@@ -931,31 +940,44 @@ done
 # Every one of these is something that used to install fine and then quietly
 # not apply, which looked identical to "the script did nothing". Checking the
 # APPLIED state — not the installed package — is the whole point.
-printf '\n'
-cs=$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || true)
-[[ -n $cs ]] && ok "Plasma colour scheme: ${cs}" || info "Plasma colour scheme: default (Breeze)"
+#
+# Wrapped in a function invoked with `|| true`: this readout is purely
+# informational, and an informational check must never be able to abort the
+# run. A stray non-zero in here used to take the completion marker below down
+# with it, which turned a finished install back into an unfinished one at the
+# next boot.
+th_report_theming() {
+  printf '\n'
+  cs=$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || true)
+  [[ -n $cs ]] && ok "Plasma colour scheme: ${cs}" || info "Plasma colour scheme: default (Breeze)"
 
-ic=$(kreadconfig6 --file kdeglobals --group Icons --key Theme 2>/dev/null || true)
-[[ -n $ic ]] && ok "Icon theme: ${ic}" || info "Icon theme: default"
+  ic=$(kreadconfig6 --file kdeglobals --group Icons --key Theme 2>/dev/null || true)
+  [[ -n $ic ]] && ok "Icon theme: ${ic}" || info "Icon theme: default"
 
-if [[ -f /etc/sddm.conf.d/10-theme.conf ]]; then
-  st=$(sed -n 's/^Current=//p' /etc/sddm.conf.d/10-theme.conf | head -1)
-  if [[ -n $st && -f /usr/share/sddm/themes/$st/Main.qml ]]; then
-    ok "SDDM theme: ${st}"
+  if [[ -f /etc/sddm.conf.d/10-theme.conf ]]; then
+    st=$(sed -n 's/^Current=//p' /etc/sddm.conf.d/10-theme.conf | head -1)
+    if [[ -n $st && -f /usr/share/sddm/themes/$st/Main.qml ]]; then
+      ok "SDDM theme: ${st}"
+    else
+      warn "SDDM theme '${st:-?}' is configured but incomplete — login screen may be blank."
+      warn "Undo with:  sudo rm /etc/sddm.conf.d/10-theme.conf"
+    fi
   else
-    warn "SDDM theme '${st:-?}' is configured but incomplete — login screen may be blank."
-    warn "Undo with:  sudo rm /etc/sddm.conf.d/10-theme.conf"
+    info "SDDM theme: Breeze (default)"
   fi
-else
-  info "SDDM theme: Breeze (default)"
-fi
 
-pl=$(plymouth-set-default-theme 2>/dev/null || true)
-[[ -n $pl ]] && ok "Plymouth theme: ${pl}" || info "Plymouth theme: none set"
+  pl=$(plymouth-set-default-theme 2>/dev/null || true)
+  [[ -n $pl ]] && ok "Plymouth theme: ${pl}" || info "Plymouth theme: none set"
 
-wpc=$(find "$HOME/.local/share/wallpapers" -maxdepth 1 -name 'TechHeart-*' -type d 2>/dev/null | wc -l | tr -d ' ')
-[[ ${wpc:-0} -gt 0 ]] && ok "Wallpapers in KDE's picker: ${wpc}" || info "No TechHeart wallpapers generated"
-printf '\n'
+  # `|| true` is load-bearing: find exits 1 when the directory does not exist,
+  # pipefail propagates that, and set -e would kill the whole run HERE — before
+  # the completion marker below is ever written. That is exactly how a finished
+  # post-install came back as an unfinished one on the next boot.
+  wpc=$(find "$HOME/.local/share/wallpapers" -maxdepth 1 -name 'TechHeart-*' -type d 2>/dev/null | wc -l | tr -d ' ' || true)
+  [[ ${wpc:-0} -gt 0 ]] && ok "Wallpapers in KDE's picker: ${wpc}" || info "No TechHeart wallpapers generated"
+  printf '\n'
+}
+th_report_theming || true
 
 ls /usr/share/wayland-sessions/ 2>/dev/null || true
 
@@ -1046,34 +1068,22 @@ if [[ $HYPR_DEFAULT != SKIP ]] && yn "Install a Hyprland desktop alongside KDE?"
   say "${B}Everything else is already saved${R} — this is the last step, so it is"
   say "safe to accept the reboot these installers offer at the end."
   echo
-  say "   ${B}1${R})  HyDE            ${DIM}~9.4k stars · 70+ themes, themepatcher,${R}"
-  say "                       ${DIM}handles GRUB + SDDM, auto-detects NVIDIA${R}"
-  say "   ${B}2${R})  ML4W            ${DIM}~4.9k stars · DE-like, GUI settings apps,${R}"
-  say "                       ${DIM}lightest option, very stable${R}"
-  say "   ${B}3${R})  end-4           ${DIM}~15k stars · Material You, most visual,${R}"
-  say "                       ${DIM}heaviest and the most tinkering${R}"
-  say "   ${B}4${R})  Plain Hyprland  ${DIM}no rice — just the compositor + basics${R}"
-  say "   ${B}5${R})  Skip"
+  say "   ${B}1${R})  ML4W            ${DIM}DE-like, GUI settings apps, very stable${R}"
+  say "   ${B}2${R})  Plain Hyprland  ${DIM}no rice — just the compositor + basics${R}"
+  say "   ${B}3${R})  Skip"
+  echo
+  # HyDE and end-4 used to be offered here and are deliberately gone: on real
+  # hardware ML4W was the only one that installed cleanly end to end. Offering
+  # three rices where two half-work is not more choice, it is three ways to
+  # finish with a broken desktop. Both are still one `git clone` away for
+  # anyone who wants them.
+  info "ML4W is the one that installs cleanly end to end — it is the default."
   echo
   hsel=""
-  ask_v hsel "Choose 1-5" "1"
+  ask_v hsel "Choose 1-3" "1"
 
   case $hsel in
     1)
-      say "${B}HyDE${R} — its installer is interactive; read each prompt."
-      info "It manages SDDM and GRUB itself, so it may replace the themes"
-      info "chosen in steps 6 and 7b. That is expected."
-      if yn "Hand over to HyDE's installer?"; then
-        d="$HOME/HyDE"
-        [[ -d $d ]] || gclone https://github.com/HyDE-Project/HyDE "$d"
-        if [[ -x "$d/Scripts/install.sh" ]]; then
-          ( cd "$d/Scripts" && ./install.sh ) || warn "HyDE's installer reported an error."
-          info "If it failed with 'deez-dots not found', run: cd ~/HyDE/Scripts && ./install.sh -p"
-        else
-          warn "HyDE's install.sh not found — upstream layout may have changed."
-        fi
-      fi ;;
-    2)
       say "${B}ML4W${R} — installs from ml4w.com, the upstream-documented route."
       if yn "Hand over to ML4W's installer?"; then
         # Never pipe an unvalidated download into bash: a 403 or captive-portal
@@ -1084,19 +1094,11 @@ if [[ $HYPR_DEFAULT != SKIP ]] && yn "Install a Hyprland desktop alongside KDE?"
           bash /tmp/ml4w-install.sh || warn "ML4W's installer reported an error."
         else
           warn "Could not fetch a valid installer from ml4w.com."
-          warn "Check https://ml4w.com/os/ and install manually, or pick HyDE."
+          warn "Check https://ml4w.com/os/ and install manually."
         fi
         rm -f /tmp/ml4w-install.sh
       fi ;;
-    3)
-      say "${B}end-4${R} — heaviest of the three; expect a long install."
-      if yn "Hand over to end-4's installer?"; then
-        d="$HOME/dots-hyprland"
-        [[ -d $d ]] || gclone https://github.com/end-4/dots-hyprland "$d"
-        ( cd "$d" && [[ -x ./install.sh ]] && ./install.sh ) \
-          || warn "end-4's installer reported an error."
-      fi ;;
-    4)
+    2)
       say "${B}Plain Hyprland${R} — the compositor, a terminal, a launcher, portals."
       sudo pacman -S --needed --noconfirm hyprland kitty wofi \
         xdg-desktop-portal-hyprland hyprpaper \
@@ -1108,7 +1110,7 @@ if [[ $HYPR_DEFAULT != SKIP ]] && yn "Install a Hyprland desktop alongside KDE?"
   # ── Guarantee the session actually exists ────────────────────────────────
   # The whole point is Hyprland in the SDDM session menu. Dotfile installers
   # can fail halfway and leave no session file, so verify and repair here.
-  if [[ $hsel != 5 ]]; then
+  if [[ $hsel != 3 ]]; then
     echo
     if [[ -f /usr/share/wayland-sessions/hyprland.desktop ]]; then
       ok "Hyprland session registered with SDDM"
