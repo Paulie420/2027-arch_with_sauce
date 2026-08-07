@@ -601,6 +601,7 @@ techheart-postinstall                     # re-runnable, every stage optional
 | `/etc/techheart/aur-helper` | Whether you chose paru or yay |
 | `/etc/techheart/aur-queue` | AUR packages still waiting to be built (deleted once done) |
 | `/etc/techheart/postinstall-done` | The marker that switches off the first-boot reminders |
+| `~/.local/state/techheart/firstrun-shown` | Written the first time the welcome window opens, so it only ever opens once |
 | `~/.local/share/wallpapers/` | Generated wallpapers, as Plasma packages |
 | `~/Pictures/Wallpapers/TechHeart/` | The same wallpapers as plain PNGs |
 | `THDATA` partition on the key stick | Logs and the recovery card, readable from anywhere |

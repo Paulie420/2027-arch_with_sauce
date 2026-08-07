@@ -1336,7 +1336,20 @@ LAUNCH
   #   4. /etc/profile.d/               login shells, belt and braces
   #   5. /etc/xdg/autostart/           opens a terminal on the desktop
   #
-  # All five read one marker file, so the post-install retires the lot.
+  # 2-4 are banners: they print and stop, and they gate on the completion
+  # marker /etc/techheart/postinstall-done, so they keep reminding until the
+  # post-install has genuinely finished. That is the behaviour we want from a
+  # reminder.
+  #
+  # 5 is different in kind. It opens a window on top of the desktop, so it is
+  # a greeting, not a reminder, and it latches itself the first time it fires
+  # rather than waiting on the marker — see techheart-firstrun-launch. Gating
+  # it on the marker alone meant one failed root write at the end of the
+  # post-install brought the window back at every login, forever, on a
+  # machine that was already finished.
+  #
+  # 1 cannot test anything — motd is a flat file — so the post-install
+  # rewrites it on completion instead.
   mkdir -p /mnt/etc/techheart
 
   cat > /mnt/etc/motd <<MOTD
@@ -1461,7 +1474,8 @@ else
 
       ${G}${B}techheart-postinstall${R}
 
-  ${D}This reminder will keep appearing until you have run it once.${R}
+  ${D}This window has done its job and will not open again. A short note${R}
+  ${D}will keep appearing in your terminal until the setup has run.${R}
   ${D}The full guide is on your desktop: TechHeart-Arch-Guide.pdf${R}
 
 LATER
@@ -1483,8 +1497,45 @@ LOGF="${XDG_CACHE_HOME:-$HOME/.cache}/techheart-firstrun.log"
 mkdir -p "$(dirname "$LOGF")" 2>/dev/null || true
 log() { printf '%s  %s\n' "$(date -u +%FT%TZ)" "$*" >> "$LOGF" 2>/dev/null || true; }
 
+# ── the one-shot latch ────────────────────────────────────────────────────
+# This window is a GREETING, and a greeting happens once.
+#
+# It used to gate only on /etc/techheart/postinstall-done, which the
+# post-install writes on its very last stretch. That marker is the right
+# thing to test for "is the system finished?" but the wrong thing to hang
+# "have I said hello yet?" on: it is written by root, near the end of a
+# thousand-line interactive script, and if that one write does not land the
+# terminal comes back at every single login on a machine that is already
+# fully set up. Which is exactly what happened.
+#
+# So latch here instead, on a stamp this script owns outright: it lives in
+# the user's own $HOME, needs no root, and is written BEFORE anything that
+# can fail. Once it exists the greeting is spent — no matter what the
+# post-install does, whether it finishes, or whether the user kills the
+# window halfway through.
+#
+# Reminding is a separate job and is deliberately NOT latched: the shell
+# banner keeps printing until the marker exists, so an install that really
+# did not finish is still told so — just without a window opening on top of
+# the desktop every time.
+STAMP="${XDG_STATE_HOME:-$HOME/.local/state}/techheart/firstrun-shown"
+if [[ -e $STAMP ]]; then
+  log "greeting already shown ($(cat "$STAMP" 2>/dev/null)) — not repeating"
+  exit 0
+fi
+
 [[ -f /etc/techheart/postinstall-done ]] && { log "marker present, nothing to do"; exit 0; }
 [[ -x /usr/local/bin/techheart-firstrun ]] || { log "firstrun script missing"; exit 0; }
+
+# Spend the latch now, not after the window closes — a user who reboots
+# mid-greeting has still been greeted. If the write fails there is no way to
+# avoid repeating ourselves, so log it loudly and greet anyway: showing it
+# twice is a smaller failure than never showing it at all.
+if mkdir -p "$(dirname "$STAMP")" 2>/dev/null && date -u +%FT%TZ > "$STAMP" 2>/dev/null; then
+  log "latch written: $STAMP"
+else
+  log "WARNING: could not write $STAMP — this greeting may repeat"
+fi
 
 # Let the panel and the tray settle, or the window opens behind the splash.
 sleep 10

@@ -987,20 +987,42 @@ th_report_theming || true
 
 ls /usr/share/wayland-sessions/ 2>/dev/null || true
 
-archive_log
+# Informational, like the theming report above, and held to the same rule:
+# it must not be able to take the completion marker down with it. `sudo
+# mkdir` and `sudo mount` in there can both fail on a stick that has been
+# yanked, and under `set -e` that used to end the run two lines short of the
+# marker — leaving a finished machine looking unfinished.
+archive_log || true
 
 # ── switch off the first-boot nagging ───────────────────────────────────────
 # The installer left reminders in five places (motd, /etc/zsh/zshrc,
-# /etc/bash.bashrc, /etc/profile.d, and an autostart entry). Every one of
-# them tests for this marker, so writing it retires the lot.
+# /etc/bash.bashrc, /etc/profile.d, and an autostart entry). Four of them
+# test for this marker, so writing it retires the lot; motd is a static file
+# and gets rewritten below.
 sudo mkdir -p /etc/techheart
 printf 'completed=%s\nversion=%s\nuser=%s\n' \
   "$(date -u +%FT%TZ)" "$VERSION" "$(id -un)" | sudo tee /etc/techheart/postinstall-done >/dev/null
+
+# Belt and braces on the welcome terminal specifically. That window latches
+# itself the first time it opens, using a stamp under the user's own $HOME —
+# no root, so it cannot fail the way the marker above can. Setting it here
+# too covers the user who ran this script by hand before ever being greeted:
+# they have plainly finished, so there is nothing left to welcome them to.
+TH_STAMP="${XDG_STATE_HOME:-$HOME/.local/state}/techheart/firstrun-shown"
+mkdir -p "$(dirname "$TH_STAMP")" 2>/dev/null || true
+date -u +%FT%TZ > "$TH_STAMP" 2>/dev/null || true
 
 if [[ -f /etc/techheart/postinstall-done ]]; then
   # Marker alone is enough, but leaving a dead autostart entry to fire and
   # exit at every single login for the life of the machine is untidy.
   sudo rm -f /etc/xdg/autostart/techheart-firstrun.desktop
+
+  # motd cannot test a marker — it is a flat file cat'd at TTY login — so the
+  # only way to retire it is to replace it. Left alone it goes on telling
+  # every console login to run a script that already ran.
+  printf '\n  TechHeart Arch  —  setup complete.\n  Guide: TechHeart-Arch-Guide.pdf on your desktop\n\n' \
+    | sudo tee /etc/motd >/dev/null 2>&1 || warn "Could not rewrite /etc/motd."
+
   ok "First-boot reminders switched off"
   # Verify rather than assume: this is the last thing standing between the
   # user and being nagged forever by a system that is actually finished.
