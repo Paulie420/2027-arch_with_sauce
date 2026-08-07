@@ -117,7 +117,7 @@ bash th.sh
 **Details that save you an evening**
 - Wi-Fi joined with `iwctl` in the ISO is carried over to NetworkManager, so the new install is online at first boot
 - Browsers picked during install are queued and built by the post-install — you are not asked twice
-- The post-install asks for your password **once**
+- The post-install asks for your password up front and keeps the sudo ticket warm, so most steps do not stop to ask again — AUR builds and anything going through polkit still will
 - `subvolid=` is stripped from `fstab` and asserted gone, because leaving it makes every rollback silently do nothing
 - Recovery card with your real paths and UUIDs, written to `/root` and to a plain-ext4 partition on the key stick, readable from any machine
 

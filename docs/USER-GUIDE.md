@@ -102,7 +102,7 @@ Then log in and run:
 techheart-postinstall
 ```
 
-It is already in your `PATH`. Run it as **your user**, not root — it calls `sudo` when it needs to, and asks for your password exactly once.
+It is already in your `PATH`. Run it as **your user**, not root — it calls `sudo` when it needs to. It asks for your password up front and keeps the sudo ticket warm, so most steps do not stop to ask again. The AUR builds will ask again regardless: `makepkg` and `paru` drop and re-acquire privileges themselves, and anything routed through polkit has its own dialog and its own timeout.
 
 ---
 

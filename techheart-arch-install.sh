@@ -249,6 +249,64 @@ more() {
   printf '\r\033[K'
 }
 
+# The real terminal's size, asked of the terminal itself.
+#
+# `tput lines` is the obvious answer and the wrong one here: stdout was
+# replaced by the tee pipe at the top of this script, so tput has no terminal
+# to look at and falls back to the terminfo default — 24 — no matter how tall
+# the console actually is. FD 3 is the genuine tty, so ask stty through it.
+#
+# The `|| true` on the assignments is load-bearing under `set -Eeuo pipefail`:
+# a failing command substitution in an assignment is a fatal error, and a
+# cosmetic size lookup must never be able to end an install.
+term_rows() {
+  local r=""
+  r=$(stty size <&3 2>/dev/null | cut -d' ' -f1) || true
+  [[ $r =~ ^[0-9]+$ ]] || r=${LINES:-24}
+  (( r < 10 )) && r=24
+  printf '%s' "$r"
+}
+term_cols() {
+  local c=""
+  c=$(stty size <&3 2>/dev/null | cut -d' ' -f2) || true
+  [[ $c =~ ^[0-9]+$ ]] || c=${COLUMNS:-80}
+  (( c < 40 )) && c=80
+  printf '%s' "$c"
+}
+
+# Print a long list in terminal-height pages, each released by a keypress.
+#
+# The package list is ~100 names. Dumping it in one go scrolls the first two
+# thirds off the top before anyone can read it — at the exact moment the user
+# is being asked whether anything should be added or removed. Paging is the
+# whole point of showing the list at all.
+page_list() { # page_list ITEM...
+  local rows cols lines=() avail shown=0 i total
+  rows=$(term_rows); cols=$(term_cols)
+
+  # Lay the names out in columns that fit the real width, not a guessed 76.
+  # `column` failing (or missing) costs the columns, not the list.
+  mapfile -t lines < <(
+    printf '%s\n' "$@" | sort | column -c $(( cols - 8 )) 2>/dev/null \
+      || printf '%s\n' "$@" | sort
+  )
+  total=${#lines[@]}
+
+  # Reserve rows for the heading above, the menu below and the MORE prompt.
+  avail=$(( rows - 8 )); (( avail < 5 )) && avail=5
+
+  for (( i=0; i<total; i++ )); do
+    say "${lines[i]}"
+    shown=$(( shown + 1 ))
+    if (( shown >= avail && i < total-1 )); then
+      printf '\n%s' "  ${OR}${B}[ MORE ]${R} ${DIM}$(( i+1 ))/${total} lines — press any key…${R}"
+      read -u 3 -rsn1 _ 2>/dev/null || true
+      printf '\r\033[K'
+      shown=0
+    fi
+  done
+}
+
 ask() { # ask VAR "prompt" [default]
   local __v=$1 __p=$2 __d=${3-} __in
   if [[ -n $__d ]]; then
@@ -666,6 +724,7 @@ gather_config() {
 
 # ─────────────────────────────────────────────────────────────────── the summary ──
 show_summary() {
+  clear 2>/dev/null || true
   step "REVIEW — NOTHING HAS BEEN WRITTEN YET"
   cat <<SUM
 
@@ -683,6 +742,16 @@ show_summary() {
       ${USB}2   rest    ext4 labelled ${DATALABEL}
                         install + post-install logs, recovery card
                         ${DIM}(skipped on sticks under 512 MiB)${R}
+SUM
+
+  # The break is here on purpose. This whole screen runs about 40 lines, and
+  # on a 25-line console the two device names — the part actually being
+  # confirmed — are the first thing to scroll off the top. Pause only when the
+  # terminal genuinely cannot hold it, so a roomy console still reads as one
+  # page. `if` rather than `&&` so a false test cannot leak a non-zero status.
+  if (( $(term_rows) < 44 )); then more; fi
+
+  cat <<SUM
 
   ${B}SYSTEM${R}
     hostname ${HOSTNAME_}
@@ -901,17 +970,24 @@ do_pacstrap() {
 
   # ── review / edit ──
   while :; do
+    clear 2>/dev/null || true
     echo
     say "${B}Full package list — ${#pkgs[@]} packages${R}"
-    printf '%s\n' "${pkgs[@]}" | sort | column -c 76 2>/dev/null \
-      || printf '  %s\n' "${pkgs[@]}"
-    echo
+    rule
+    page_list "${pkgs[@]}"
+    rule
     (( ${#BROWSER_AUR[@]} )) && info "Queued for post-install (AUR): ${BROWSER_AUR[*]}"
     say "  ${B}a${R}) add    ${B}r${R}) remove    ${B}c${R}) continue"
     local act; ask act "Choose" "c"
     case ${act,,} in
       a) local add; ask_opt add "Packages to ADD"
-         [[ -n $add ]] && { read -r -a _tmp <<<"$add"; pkgs+=( "${_tmp[@]}" ); } ;;
+         if [[ -n $add ]]; then
+           read -r -a _tmp <<<"$add"
+           pkgs+=( "${_tmp[@]}" )
+           # Re-deduplicate: adding something already in the base set would
+           # otherwise show twice and make the printed count a lie.
+           mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | awk '!seen[$0]++')
+         fi ;;
       r) local rm_; ask_opt rm_ "Packages to REMOVE"
          if [[ -n $rm_ ]]; then
            read -r -a _tmp <<<"$rm_"

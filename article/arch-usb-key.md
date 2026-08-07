@@ -118,7 +118,7 @@ techheart-postinstall
 
 It's already in your `PATH`, and the machine nags you until you run it — a banner in every terminal you open, a message on the console login, and a window a few seconds into the desktop. All of them switch off together the moment it finishes.
 
-That step does snapshots, rollback tooling, Plymouth, GRUB theming, KDE themes, SDDM themes, generated wallpapers, and optionally the ML4W Hyprland desktop alongside KDE. It asks for your password exactly **once**, at the top, and reuses it. Browsers you picked during the install are already queued, so it doesn't ask you twice.
+That step does snapshots, rollback tooling, Plymouth, GRUB theming, KDE themes, SDDM themes, generated wallpapers, and optionally the ML4W Hyprland desktop alongside KDE. It asks for your password at the top and keeps the sudo ticket warm from there, so the ordinary steps don't stop to ask again — though the AUR builds still will, because makepkg and paru handle privileges on their own terms and polkit ignores sudo's timer entirely. Browsers you picked during the install are already queued, so it doesn't ask you twice for those.
 
 On Hyprland: earlier versions offered four rices. Three of them broke somewhere on real hardware, so now it offers the one that didn't. Fewer choices that work beats more choices that don't.
 

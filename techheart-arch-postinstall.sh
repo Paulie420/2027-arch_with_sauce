@@ -163,16 +163,22 @@ gclone() { # gclone URL DEST [extra git args…]
 
 [[ $EUID -ne 0 ]] || die "Run as your normal user, not root. It will sudo when needed."
 
-# ── one password, not fifteen ───────────────────────────────────────────────
-# Ask once, then keep the sudo timestamp warm in the background for as long
-# as this script lives. Every later `sudo` — including the ones paru and
-# makepkg run internally — finds a valid ticket and never prompts again.
+# ── keep the sudo ticket warm ───────────────────────────────────────────────
+# Ask up front, then refresh the sudo timestamp in the background for as long
+# as this script lives, so the ordinary `sudo` calls in each step do not stop
+# to ask again.
 #
-# Nothing is stored: no password is captured, cached or written anywhere.
-# This just refreshes the timer sudo already keeps for this terminal.
+# This does NOT make it a single prompt, and the script no longer claims it
+# does. makepkg and paru drop privileges and re-acquire them on their own
+# terms, and anything that goes through polkit (its own dialog, its own
+# timeout) never looks at sudo's timestamp at all. Expect to type the password
+# again during the AUR builds in particular.
+#
+# Nothing is stored either way: no password is captured, cached or written
+# anywhere. This only refreshes the timer sudo already keeps for this terminal.
 banner
-printf '%s\n' "  ${DIM}Your password is asked once, right here. Every step after this${R}"
-printf '%s\n\n' "  ${DIM}reuses it — you will not be asked again.${R}"
+printf '%s\n' "  ${DIM}Your password is asked here, and kept warm from then on.${R}"
+printf '%s\n\n' "  ${DIM}Some steps — AUR builds especially — will ask again.${R}"
 sudo -v || die "sudo access is required."
 ( while kill -0 "$$" 2>/dev/null; do sudo -n true 2>/dev/null; sleep 45; done ) &
 TH_SUDO_PID=$!
@@ -452,7 +458,7 @@ fi
 
 # ──────────────────────────────────────────────────────────────────── 6. dedsec ──
 if yn "Install the DedSec GRUB theme?"; then
-  step "6. DEDSEC GRUB"
+  step "6. DEDSEC GRUB THEME"
   tmp=$(mktemp -d)
   gclone https://gitlab.com/VandalByte/dedsec-grub-theme.git "$tmp/ded" \
     || { warn "Could not reach GitLab; skipping the GRUB theme."; tmp=""; }
