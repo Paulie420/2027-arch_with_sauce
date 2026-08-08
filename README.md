@@ -113,6 +113,7 @@ bash th.sh
 - KDE Plasma, optionally alongside Hyprland (ML4W, or plain)
 - Catppuccin, Nordic, Dracula, Tokyo Night or Gruvbox
 - Generated wallpapers, packaged so they actually appear in KDE's picker
+- 12- or 24-hour clock, asked outright instead of inherited from your locale
 
 **Details that save you an evening**
 - Wi-Fi joined with `iwctl` in the ISO is carried over to NetworkManager, so the new install is online at first boot

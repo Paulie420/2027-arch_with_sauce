@@ -897,6 +897,116 @@ META
   fi
 fi
 
+# ─────────────────────────────────────────────────────────────── 7d. clock format ──
+# Plasma's digital clock ships as use24hFormat=2, which means "ask the
+# locale". Plenty of ordinary locales answer 24-hour, so someone who picked
+# en_GB or de_DE at install time gets a 24-hour clock they never chose, and
+# the setting is buried behind a right-click on the clock itself. Setting it
+# explicitly takes the locale out of it.
+#
+# This deliberately does NOT live in the installer. The setting is per-applet
+# and stored in ~/.config/plasma-org.kde.plasma.desktop-appletsrc, a file
+# that does not exist until the user has logged into Plasma once — long after
+# the chroot the installer runs in is gone.
+if pacman -Qq plasma-desktop >/dev/null 2>&1; then
+  step "7d. CLOCK"
+  info "Plasma takes this from your locale, which reads 24-hour in many of them."
+  if yn "Use a 12-hour clock (1:30 PM) rather than 24-hour (13:30)?"; then
+    TH_H24=0; TH_CLOCKNAME="12-hour"
+  else
+    TH_H24=1; TH_CLOCKNAME="24-hour"
+  fi
+
+  # plasmashell keeps the panel layout in memory and writes appletsrc out
+  # when it exits, so editing that file under a live session is discarded at
+  # the next logout — the change appears to work and then quietly undoes
+  # itself. Talking to the running shell is the only route that sticks. The
+  # file is edited directly only when there is nothing running to clobber it.
+  TH_QDBUS=""
+  for t in qdbus6 qdbus-qt6 qdbus; do
+    command -v "$t" >/dev/null 2>&1 && { TH_QDBUS=$t; break; }
+  done
+  if [[ -z $TH_QDBUS ]] && pgrep -x plasmashell >/dev/null 2>&1; then
+    # Only worth pulling in when there is a live session to talk to.
+    info "Fetching qt6-tools so this can apply without a re-login…"
+    sudo pacman -S --needed --noconfirm qt6-tools >/dev/null 2>&1 || true
+    for t in qdbus6 qdbus-qt6 qdbus; do
+      command -v "$t" >/dev/null 2>&1 && { TH_QDBUS=$t; break; }
+    done
+  fi
+
+  TH_CLOCK_SET=0
+  if [[ -n $TH_QDBUS ]] && pgrep -x plasmashell >/dev/null 2>&1; then
+    # Indexed loops rather than forEach: these are array-likes handed over
+    # from C++, and plain indexing is the form that has never surprised us.
+    TH_OUT=$("$TH_QDBUS" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
+        var n = 0;
+        var groups = [panels(), desktops()];
+        for (var g = 0; g < groups.length; g++) {
+          for (var i = 0; i < groups[g].length; i++) {
+            var ws = groups[g][i].widgets('org.kde.plasma.digitalclock');
+            for (var j = 0; j < ws.length; j++) {
+              ws[j].currentConfigGroup = ['Appearance'];
+              ws[j].writeConfig('use24hFormat', ${TH_H24});
+              ws[j].reloadConfig();
+              n++;
+            }
+          }
+        }
+        print('TH_CLOCKS=' + n);
+      " 2>/dev/null) || TH_OUT=""
+    # Parse a sentinel, not the whole reply: evaluateScript returns script
+    # errors on the same channel as print(), and an error string with a
+    # number in it would otherwise read as success.
+    TH_N=$(printf '%s' "$TH_OUT" | sed -n 's/.*TH_CLOCKS=\([0-9][0-9]*\).*/\1/p' | head -1)
+    if [[ -n ${TH_N:-} ]] && (( TH_N > 0 )); then
+      ok "Clock set to ${TH_CLOCKNAME} — ${TH_N} clock(s) updated, live"
+      TH_CLOCK_SET=1
+    fi
+  fi
+
+  if (( ! TH_CLOCK_SET )); then
+    # No live session, or no way to reach it. Editing the stored layout is
+    # safe precisely because nothing is running to overwrite it.
+    TH_APPLETSRC="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc"
+    if [[ -f $TH_APPLETSRC ]] && command -v kwriteconfig6 >/dev/null 2>&1; then
+      TH_N=0
+      while read -r c a; do
+        [[ -n $c && -n $a ]] || continue
+        if kwriteconfig6 --file "$TH_APPLETSRC" \
+             --group Containments --group "$c" --group Applets --group "$a" \
+             --group Configuration --group Appearance \
+             --key use24hFormat "$TH_H24" 2>/dev/null; then
+          TH_N=$((TH_N + 1))
+        fi
+      done < <(awk -F'[][]' '
+          /^\[Containments\]\[[0-9]+\]\[Applets\]\[[0-9]+\]$/ { c=$4; a=$8; next }
+          /^\[/                                              { c=""; a="" }
+          c != "" && /^plugin=org\.kde\.plasma\.digitalclock[[:space:]]*$/ {
+            print c, a; c=""; a=""
+          }
+        ' "$TH_APPLETSRC")
+      if (( TH_N > 0 )); then
+        if pgrep -x plasmashell >/dev/null 2>&1; then
+          # Reached only when the live route was unavailable but a session is
+          # up anyway. Say plainly that this write is the fragile kind rather
+          # than promising a result we cannot guarantee.
+          warn "Clock written as ${TH_CLOCKNAME}, but Plasma is running and may"
+          warn "overwrite it at logout. Check after your next login; if it did"
+          warn "not take, set it from the clock's right-click menu."
+        else
+          ok "Clock set to ${TH_CLOCKNAME} — ${TH_N} clock(s), visible at next login"
+        fi
+      else
+        warn "No digital clock found in the saved panel layout — nothing changed."
+      fi
+    else
+      warn "Could not reach Plasma or its panel layout — the clock is unchanged."
+      info "By hand: right-click the clock > Configure Digital Clock > Appearance."
+    fi
+  fi
+fi
+
 # ──────────────────────────────────────────────────────────────────── 8. hygiene ──
 step "8. HYGIENE"
 sudo systemctl enable --now reflector.timer paccache.timer firewalld >/dev/null 2>&1 || true

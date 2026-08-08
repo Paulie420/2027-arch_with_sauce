@@ -367,6 +367,16 @@ The post-install generates four wallpapers matching whichever theme you chose. T
 
 **As plain files** in `~/Pictures/Wallpapers/TechHeart/`, for anything that wants a path to an image — the Sugar Candy SDDM theme's `Background=` setting, a Hyprland `hyprpaper` config, another machine.
 
+### The clock: 12-hour or 24-hour
+
+The post-install asks, and defaults to 12-hour.
+
+Plasma's own default is "whatever the locale says", and plenty of ordinary locales say 24-hour — so picking `en_GB` or `de_DE` during installation quietly gets you a 24-hour clock you never chose. Answering this question sets it outright, independent of your locale, so your dates keep formatting the way your locale intends while the clock reads how you want it.
+
+To change it later, right-click the clock → *Configure Digital Clock* → *Appearance* → *Time display*.
+
+This is one of the few things that genuinely cannot be done by the installer. The setting belongs to the clock widget, and lives in `~/.config/plasma-org.kde.plasma.desktop-appletsrc` — a file Plasma creates the first time you log into a desktop, which is long after the installer has finished. It is also why the post-install talks to the running Plasma over D-Bus rather than editing that file: `plasmashell` holds the panel layout in memory and writes it back out when it exits, so a file edited underneath a live session is thrown away at your next logout.
+
 ### Hyprland
 
 The post-install offers ML4W, or plain Hyprland. It runs **last**, deliberately: the ML4W installer offers to reboot when it finishes, and by that point everything else is already saved, so accepting is safe.
@@ -602,6 +612,7 @@ techheart-postinstall                     # re-runnable, every stage optional
 | `/etc/techheart/aur-queue` | AUR packages still waiting to be built (deleted once done) |
 | `/etc/techheart/postinstall-done` | The marker that switches off the first-boot reminders |
 | `~/.local/state/techheart/firstrun-shown` | Written the first time the welcome window opens, so it only ever opens once |
+| `~/.config/plasma-org.kde.plasma.desktop-appletsrc` | Your panel layout, including the clock's 12/24-hour setting |
 | `~/.local/share/wallpapers/` | Generated wallpapers, as Plasma packages |
 | `~/Pictures/Wallpapers/TechHeart/` | The same wallpapers as plain PNGs |
 | `THDATA` partition on the key stick | Logs and the recovery card, readable from anywhere |

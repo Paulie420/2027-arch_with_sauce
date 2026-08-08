@@ -1439,7 +1439,7 @@ ${C}  ████████╗███████╗ ██████╗�
     · Btrfs snapshots, bootable from the GRUB menu
     · one-command rollback, plus a GUI for it
     · the boot splash, the GRUB theme, the login screen theme
-    · desktop theming and wallpapers
+    · desktop theming, wallpapers, and a 12- or 24-hour clock
     · Hyprland, if you asked for it
     · any browsers you picked that had to be built from the AUR
 
